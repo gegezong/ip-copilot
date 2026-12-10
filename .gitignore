@@ -1,0 +1,41 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+
+# 环境变量（含密钥，勿提交）
+.env
+.env.*
+!.env.example
+
+# 运行时数据（SQLite 库、迁移日志）
+runtime/
+*.db
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+
+# 导入样例数据（含真实业务信息，按需自行放开）
+data/samples/
+
+# 前端
+node_modules/
+dist/
+.vite/
+coverage/
+
+# 工具/IDE 产物
+.screenshots/
+.workbuddy/
+.trae/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
