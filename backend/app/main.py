@@ -1,4 +1,5 @@
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -8,8 +9,9 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1.router import api_router
 from app.core.config import settings
+from app.core.logging import logger, setup_logging
 from app.db.session import SessionLocal
-from app.services import auth_service, notify_service
+from app.services import audit_service, auth_service, notify_service
 
 
 async def _notify_loop() -> None:
@@ -24,13 +26,16 @@ async def _notify_loop() -> None:
                     notify_service.dispatch(db)
         except Exception:
             # 通知失败不能影响主服务，下一轮继续尝试
-            pass
+            logger.exception("定时推送失败，本轮跳过")
         await asyncio.sleep(interval * 60)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.ensure_runtime_dirs()
+    setup_logging()
+    if settings.is_development:
+        logger.warning("开发模式：会话 Cookie 未启用 Secure，生产部署请设置 DEVELOPMENT=false")
     task = asyncio.create_task(_notify_loop())
     try:
         yield
@@ -41,10 +46,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
-    ],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -66,13 +68,22 @@ READONLY_ALLOWED_WRITE_PREFIXES = (
     "/api/v1/auth/change-password",
     "/api/v1/assets/export",
 )
+# 这些前缀的写操作由路由内显式记录审计，中间件不再重复记录
+EXPLICIT_AUDIT_PREFIXES = ("/api/v1/auth/", "/api/v1/backup")
+# 敏感读操作也需要留痕
+AUDITED_READ_PREFIXES = ("/api/v1/assets/export",)
 
 
 @app.middleware("http")
 async def auth_guard(request: Request, call_next):
     """统一鉴权：接口需登录；写操作仅管理员可执行（AI 助手除外）。"""
     path = request.url.path
-    if not path.startswith("/api/v1/") or path in PUBLIC_PATHS:
+    # OPTIONS 预检不带 Cookie，必须放行，否则跨域部署下前端请求全部失败
+    if (
+        request.method == "OPTIONS"
+        or not path.startswith("/api/v1/")
+        or path in PUBLIC_PATHS
+    ):
         return await call_next(request)
 
     with SessionLocal() as db:
@@ -82,6 +93,9 @@ async def auth_guard(request: Request, call_next):
             detail = getattr(exc, "detail", "请先登录")
             status_code = getattr(exc, "status_code", 401)
             return JSONResponse(status_code=status_code, content={"detail": detail})
+
+        request.state.user = user
+        request.state.client_ip = audit_service.client_ip(request)
 
         if request.method in WRITE_METHODS and not path.startswith(READONLY_ALLOWED_WRITE_PREFIXES):
             if user.role != "admin":
@@ -95,8 +109,64 @@ async def auth_guard(request: Request, call_next):
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid4().hex
+    request.state.request_id = request_id
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
+    return response
+
+
+def _should_audit(request: Request, status_code: int) -> bool:
+    if status_code >= 400:
+        return False
+    path = request.url.path
+    if not path.startswith("/api/v1/") or path.startswith(EXPLICIT_AUDIT_PREFIXES):
+        return False
+    return request.method in WRITE_METHODS or path.startswith(AUDITED_READ_PREFIXES)
+
+
+def _entity_of(path: str) -> tuple[str, str]:
+    """从 /api/v1/assets/12/transition 这类路径里取出资源名与对象 ID。"""
+    segments = [item for item in path.split("/") if item][2:]
+    entity_type = segments[0] if segments else ""
+    entity_id = next((item for item in segments[1:] if item.isdigit()), "")
+    return entity_type, entity_id
+
+
+@app.middleware("http")
+async def observe_requests(request: Request, call_next):
+    """请求日志 + 写操作审计留痕。"""
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    request_id = getattr(request.state, "request_id", "") or response.headers.get(
+        "X-Request-ID", ""
+    )
+    user = getattr(request.state, "user", None)
+    actor_name = user.display_name if user is not None else ""
+    logger.info(
+        "%s %s -> %s %.0fms user=%s rid=%s",
+        request.method,
+        request.url.path,
+        response.status_code,
+        elapsed_ms,
+        actor_name or "-",
+        request_id,
+    )
+    if _should_audit(request, response.status_code):
+        entity_type, entity_id = _entity_of(request.url.path)
+        with SessionLocal() as db:
+            audit_service.record(
+                db,
+                action=f"{request.method} {request.url.path}",
+                actor_name=actor_name,
+                actor_id=user.id if user is not None else None,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                summary=f"{request.method} {request.url.path} -> {response.status_code}",
+                client_ip=getattr(request.state, "client_ip", ""),
+                request_id=request_id,
+            )
+            db.commit()
     return response
 
 

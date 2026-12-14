@@ -8,19 +8,24 @@
 
 import hashlib
 import hmac
+import math
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
+from app.core.time import utcnow
+from app.models.audit import LoginAttempt
 from app.models.auth import User, UserSession
 
 COOKIE_NAME = "ipc_session"
-SESSION_HOURS = 12
+SESSION_HOURS = settings.session_hours
 _PBKDF2_ROUNDS = 200_000
 MIN_PASSWORD_LENGTH = 8
+_ATTEMPT_KEEP_DAYS = 30
 
 
 class AuthError(Exception):
@@ -75,7 +80,7 @@ def create_session(session: Session, user: User) -> str:
         UserSession(
             user_id=user.id,
             token_hash=_token_hash(token),
-            expires_at=datetime.now() + timedelta(hours=SESSION_HOURS),
+            expires_at=utcnow() + timedelta(hours=SESSION_HOURS),
         )
     )
     session.commit()
@@ -144,7 +149,7 @@ def current_user(request: Request, session: Session) -> User:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="请先登录")
     token_hash = _token_hash(token)
     record = session.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
-    if record is None or record.expires_at.replace(tzinfo=None) < datetime.now():
+    if record is None or record.expires_at.replace(tzinfo=None) < utcnow():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录已过期，请重新登录")
     user = session.get(User, record.user_id)
     if user is None or not user.active:
@@ -166,3 +171,51 @@ def optional_user(request: Request, session: Session) -> User | None:
         return current_user(request, session)
     except HTTPException:
         return None
+
+
+# ---------- 登录风控 ----------
+
+
+def check_login_allowed(session: Session, username: str) -> None:
+    """窗口内失败次数达到上限则临时锁定该账号，抛出带剩余分钟数的提示。"""
+    since = utcnow() - timedelta(minutes=settings.login_window_minutes)
+    failures = session.scalars(
+        select(LoginAttempt)
+        .where(
+            LoginAttempt.username == username,
+            LoginAttempt.succeeded.is_(False),
+            LoginAttempt.created_at >= since,
+        )
+        .order_by(LoginAttempt.created_at.asc())
+    ).all()
+    if len(failures) < settings.login_max_failures:
+        return
+    unlock_at = failures[0].created_at + timedelta(minutes=settings.login_lock_minutes)
+    remaining = (unlock_at - utcnow()).total_seconds()
+    if remaining <= 0:
+        return
+    minutes = max(1, math.ceil(remaining / 60))
+    raise AuthError(f"密码错误次数过多，请 {minutes} 分钟后重试")
+
+
+def record_login_attempt(
+    session: Session, username: str, client_ip: str, succeeded: bool
+) -> None:
+    """记录一次登录尝试；成功后清空该账号的历史失败，避免残留计数误锁定。"""
+    session.add(
+        LoginAttempt(username=username, client_ip=client_ip, succeeded=succeeded)
+    )
+    if succeeded:
+        session.execute(
+            delete(LoginAttempt).where(
+                LoginAttempt.username == username,
+                LoginAttempt.succeeded.is_(False),
+            )
+        )
+    # 顺带清理过期记录，避免表无限增长
+    session.execute(
+        delete(LoginAttempt).where(
+            LoginAttempt.created_at < utcnow() - timedelta(days=_ATTEMPT_KEEP_DAYS)
+        )
+    )
+    session.commit()

@@ -29,8 +29,8 @@ from app.services.ip_service import TransitionError
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-MAX_IMPORT_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_BYTES = settings.max_upload_bytes
+MAX_IMPORT_BYTES = settings.max_import_bytes
 
 
 def _safe_filename(raw: str) -> str:

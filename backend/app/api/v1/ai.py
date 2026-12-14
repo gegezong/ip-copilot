@@ -14,7 +14,7 @@ def config() -> dict:
     return {
         "model": settings.ai_model,
         "base_url": settings.ai_base_url,
-        "configured": bool(settings.ai_api_key.strip()),
+        "configured": bool(settings.ai_key),
     }
 
 

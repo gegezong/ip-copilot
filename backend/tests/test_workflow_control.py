@@ -1,19 +1,6 @@
 """专利管理员：完整案件字段、工作流规则与状态流转。"""
 
-import pytest
 from fastapi.testclient import TestClient
-
-from app.db.base import Base
-from app.db.session import engine
-from app.main import app
-
-
-@pytest.fixture()
-def client():
-    Base.metadata.create_all(bind=engine)
-    with TestClient(app) as test_client:
-        yield test_client
-    Base.metadata.drop_all(bind=engine)
 
 
 def _create(client: TestClient, **kwargs) -> int:

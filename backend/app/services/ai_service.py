@@ -199,7 +199,7 @@ def list_conversations(session: Session) -> dict:
     return {
         "items": [_conversation_payload(item, session) for item in rows],
         "model": settings.ai_model,
-        "configured": bool(settings.ai_api_key.strip()),
+        "configured": bool(settings.ai_key),
     }
 
 
@@ -238,7 +238,7 @@ def delete_conversation(session: Session, conversation_id: int) -> bool:
 
 
 async def _call_model(messages: list[dict], max_tokens: int = 1500) -> str:
-    if not settings.ai_api_key.strip():
+    if not settings.ai_key:
         raise HTTPException(status_code=503, detail="未配置 AI_API_KEY，已回退本地规则")
     url = settings.ai_base_url.rstrip("/") + "/chat/completions"
     payload = {
@@ -258,7 +258,7 @@ async def _call_model(messages: list[dict], max_tokens: int = 1500) -> str:
             response = await client.post(
                 url,
                 headers={
-                    "Authorization": f"Bearer {settings.ai_api_key}",
+                    "Authorization": f"Bearer {settings.ai_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,

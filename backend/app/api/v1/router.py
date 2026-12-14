@@ -2,8 +2,10 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     ai,
-    auth,
     assets,
+    audit,
+    auth,
+    backup,
     collaboration,
     dashboard,
     deadlines,
@@ -26,3 +28,5 @@ api_router.include_router(collaboration.router)
 api_router.include_router(ai.router)
 api_router.include_router(settings.router)
 api_router.include_router(notify.router)
+api_router.include_router(backup.router)
+api_router.include_router(audit.router)
