@@ -5,7 +5,48 @@
         <h1 class="page-title">AI 助手</h1>
         <p class="page-subtitle">围绕专利案件查资料、梳理流程、起草待办。</p>
       </div>
-      <div class="model-chip">
+      <el-dropdown
+        v-if="canSwitchModel"
+        trigger="click"
+        popper-class="assistant-model-menu"
+        @command="selectModel"
+      >
+        <button class="model-chip switchable" type="button" title="切换大模型">
+          <span class="status-dot online" />
+          {{ modeLabel }}
+          <AppIcon name="chevron-down" :size="12" />
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item
+              v-for="option in config!.models"
+              :key="option.id"
+              :command="option.id"
+              :disabled="!option.configured"
+            >
+              <span
+                class="model-opt"
+                :class="{ active: selectedModel === option.id }"
+              >
+                <span class="model-opt-main">
+                  <span class="model-opt-label">{{ option.label }}</span>
+                  <span
+                    v-if="option.label !== option.id"
+                    class="model-opt-id"
+                    >{{ option.id }}</span
+                  >
+                </span>
+                <AppIcon
+                  v-if="selectedModel === option.id"
+                  name="check"
+                  :size="13"
+                />
+              </span>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <div v-else class="model-chip">
         <span class="status-dot" :class="{ online: config?.configured }" />
         {{ modeLabel }}
       </div>
@@ -23,44 +64,90 @@
           {{ creating ? "创建中…" : "新建对话" }}
         </button>
 
-        <p class="side-label">历史会话</p>
-        <div class="conversation-list">
-          <button
-            v-for="item in conversations"
-            :key="item.id"
-            class="conversation"
-            :class="{ active: activeId === item.id }"
-            type="button"
-            @click="openConversation(item.id)"
+        <div class="conversation-list" @scroll.passive="markScrolling">
+          <template
+            v-for="(section, sectionIndex) in listSections"
+            :key="section.key"
           >
-            <span class="conversation-title">{{ item.title }}</span>
-            <span class="conversation-preview">{{ item.preview }}</span>
-            <span class="conversation-meta">
-              {{ formatDateTime(item.updated_at) }} ·
-              {{ item.message_count }} 条
-            </span>
-            <span
-              class="delete"
-              title="删除会话"
-              @click.stop="removeConversation(item.id)"
+            <p
+              v-if="
+                sectionIndex === 0 ||
+                section.label !== listSections[sectionIndex - 1].label
+              "
+              class="side-label"
+              :class="{ 'group-section-label': section.label === '分组' }"
             >
-              <AppIcon name="close" :size="12" />
-            </span>
-          </button>
+              {{ section.label }}
+            </p>
+            <div v-if="section.group" class="group-head">
+              <AppIcon name="folder" :size="14" />
+              <span class="group-name">{{ section.group }}</span>
+              <span class="group-count">{{ section.items.length }}</span>
+            </div>
+            <div
+              v-for="item in section.items"
+              :key="item.id"
+              class="conversation-wrap"
+            >
+              <button
+                class="conversation"
+                :class="{ active: activeId === item.id, pinned: item.pinned }"
+                type="button"
+                @click="openConversation(item.id)"
+              >
+                <span class="conversation-title">
+                  <AppIcon v-if="item.pinned" name="pin" :size="10" />
+                  <span class="conversation-title-text">{{ item.title }}</span>
+                </span>
+                <span class="conversation-time">
+                  {{ conversationTime(item.updated_at) }}
+                </span>
+              </button>
+              <div class="conversation-actions" @click.stop>
+                <button
+                  class="icon-act pin"
+                  :class="{ on: item.pinned }"
+                  type="button"
+                  :title="item.pinned ? '取消置顶' : '置顶会话'"
+                  @click="togglePin(item)"
+                >
+                  <AppIcon name="pin" :size="14" />
+                </button>
+                <el-dropdown
+                  trigger="click"
+                  popper-class="conversation-menu-popper"
+                  @command="(command: string) => onConversationCommand(command, item)"
+                >
+                  <button class="icon-act dots" type="button" title="更多">
+                    <AppIcon name="more" :size="16" />
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                      <el-dropdown-item command="group">移至分组</el-dropdown-item>
+                      <el-dropdown-item command="delete" class="danger">
+                        删除
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </div>
+          </template>
           <div v-if="!conversations.length" class="side-empty">
             暂无历史会话，点击上方新建。
           </div>
         </div>
       </div>
 
-      <div class="card chat-card">
+      <div class="card chat-card" @wheel="onChatWheel">
         <div class="chat-head">
           <div>
             <h2 class="card-title">{{ title }}</h2>
             <p class="card-subtitle">
               {{
                 config?.configured
-                  ? `模型 ${config.model} · 基于本地台账回答`
+                  ? `模型 ${selectedModel || config.model} · 基于本地台账回答`
                   : "未配置模型密钥，使用本地规则回答"
               }}
             </p>
@@ -68,7 +155,11 @@
           <span v-if="activeId" class="chip">{{ messages.length }} 条消息</span>
         </div>
 
-        <div ref="messageBox" class="messages">
+        <div
+          ref="messageBox"
+          class="messages"
+          @scroll.passive="markScrolling"
+        >
           <div v-if="!messages.length" class="welcome">
             <div class="welcome-mark">
               <AppIcon name="sparkle" :size="20" />
@@ -149,6 +240,38 @@
         </form>
       </div>
     </section>
+
+    <el-dialog
+      v-model="moveOpen"
+      title="移至分组"
+      width="400px"
+      @closed="moveTarget = null"
+    >
+      <p class="move-tip">选择已有分组，或直接输入名称创建新分组。</p>
+      <el-select
+        v-model="moveGroup"
+        filterable
+        allow-create
+        default-first-option
+        clearable
+        placeholder="未分组"
+        style="width: 100%"
+      >
+        <el-option label="未分组" value="" />
+        <el-option
+          v-for="group in groups"
+          :key="group"
+          :label="group"
+          :value="group"
+        />
+      </el-select>
+      <template #footer>
+        <button class="btn" type="button" @click="moveOpen = false">取消</button>
+        <button class="btn btn-primary" type="button" @click="submitMove">
+          确定移动
+        </button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -164,9 +287,9 @@ import type {
   ConversationMessage,
   ConversationSummary,
 } from "@/types/ip";
-import { formatDateTime } from "@/utils/format";
 
 const conversations = ref<ConversationSummary[]>([]);
+const groups = ref<string[]>([]);
 const activeId = ref<number | null>(null);
 const messages = ref<ConversationMessage[]>([]);
 const title = ref("新的对话");
@@ -174,7 +297,29 @@ const question = ref("");
 const sending = ref(false);
 const creating = ref(false);
 const config = ref<AiConfig | null>(null);
+const selectedModel = ref("");
+const moveOpen = ref(false);
+const moveTarget = ref<ConversationSummary | null>(null);
+const moveGroup = ref("");
 const messageBox = ref<HTMLElement | null>(null);
+const MODEL_STORAGE_KEY = "ipc.ai.model";
+
+// 滚动条仅在滚动过程中短暂浮现，停止后淡出，避免长期占用视觉注意力
+const scrollTimers = new WeakMap<HTMLElement, number>();
+function markScrolling(event: Event) {
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  el.classList.add("is-scrolling");
+  const prev = scrollTimers.get(el);
+  if (prev) window.clearTimeout(prev);
+  scrollTimers.set(
+    el,
+    window.setTimeout(() => {
+      el.classList.remove("is-scrolling");
+      scrollTimers.delete(el);
+    }, 720),
+  );
+}
 
 const prompts = [
   "本周有哪些即将到期的期限？",
@@ -183,12 +328,89 @@ const prompts = [
   "新建专利案件需要注意什么？",
 ];
 
+const selectedLabel = computed(() => {
+  const option = config.value?.models.find(
+    (item) => item.id === selectedModel.value,
+  );
+  return option?.label || selectedModel.value || config.value?.model || "";
+});
+
+const canSwitchModel = computed(
+  () =>
+    Boolean(config.value?.configured) && (config.value?.models.length ?? 0) > 1,
+);
+
+interface ConversationSection {
+  key: string;
+  label: string;
+  group: string | null;
+  items: ConversationSummary[];
+}
+
+// 参照截图：未分组会话放在「最近」，有分组的会话按文件夹分组展示。
+// 组内保持接口返回的「置顶优先、最近更新在前」顺序。
+const listSections = computed<ConversationSection[]>(() => {
+  const sections: ConversationSection[] = [];
+  const recent = conversations.value.filter((item) => !item.group);
+  if (recent.length) {
+    sections.push({ key: "recent", label: "最近", group: null, items: recent });
+  }
+
+  const groupNames = [
+    ...new Set(
+      conversations.value
+        .map((item) => item.group)
+        .filter((name): name is string => Boolean(name)),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  for (const name of groupNames) {
+    sections.push({
+      key: `group-${name}`,
+      label: "分组",
+      group: name,
+      items: conversations.value.filter((item) => item.group === name),
+    });
+  }
+  return sections;
+});
+
+function conversationTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const today = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const day = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  ).getTime();
+  const diffDays = Math.round((today - day) / 86400000);
+  if (diffDays === 0) return "今天";
+  if (diffDays === 1) return "昨天";
+  if (diffDays > 1 && diffDays < 7) return `${diffDays}天前`;
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
 const modeLabel = computed(() => {
   if (!config.value) return "正在检测模型…";
   return config.value.configured
-    ? `大模型 · ${config.value.model}`
+    ? `大模型 · ${selectedLabel.value || config.value.model}`
     : "本地规则模式";
 });
+
+function selectModel(modelId: string) {
+  selectedModel.value = modelId;
+  try {
+    localStorage.setItem(MODEL_STORAGE_KEY, modelId);
+  } catch {
+    /* 隐私模式下无法持久化，忽略即可 */
+  }
+  ElMessage.success(`已切换到 ${selectedLabel.value}`);
+}
 
 function renderMarkdown(text: string): string {
   const html = marked.parse(text, { breaks: true, gfm: true }) as string;
@@ -202,10 +424,22 @@ async function scrollDown() {
   }
 }
 
+// 鼠标在聊天卡片内滚动时，只滚动消息区域，避免带动整个系统页面。
+function onChatWheel(event: WheelEvent) {
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+  event.preventDefault();
+  const box = messageBox.value;
+  if (!box) return;
+  const factor =
+    event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? box.clientHeight : 1;
+  box.scrollTop += event.deltaY * factor;
+}
+
 async function refreshList() {
   try {
     const data = await api.conversations();
     conversations.value = data.items;
+    groups.value = data.groups || [];
   } catch {
     /* 列表刷新失败不阻断对话 */
   }
@@ -270,7 +504,11 @@ async function send(text?: string) {
     messages.value.push(optimistic);
     await scrollDown();
 
-    const result = await api.sendMessage(conversationId, content);
+    const result = await api.sendMessage(
+      conversationId,
+      content,
+      selectedModel.value || undefined,
+    );
     const index = messages.value.findIndex((item) => item.id === optimistic.id);
     if (index >= 0) {
       messages.value.splice(index, 1, result.user);
@@ -322,11 +560,92 @@ async function removeConversation(id: number) {
   }
 }
 
+async function renameConversation(item: ConversationSummary) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      "给这个会话一个容易辨认的名称",
+      "重命名会话",
+      {
+        confirmButtonText: "保存",
+        cancelButtonText: "取消",
+        inputValue: item.title,
+        inputPattern: /\S/,
+        inputErrorMessage: "会话标题不能为空",
+      },
+    );
+    const next = (value || "").trim();
+    if (!next || next === item.title) return;
+    await api.updateConversation(item.id, { title: next });
+    if (activeId.value === item.id) title.value = next;
+    await refreshList();
+    ElMessage.success("会话已重命名");
+  } catch (error) {
+    if (error !== "cancel" && error !== "close") {
+      ElMessage.error(error instanceof Error ? error.message : "重命名失败");
+    }
+  }
+}
+
+async function togglePin(item: ConversationSummary) {
+  try {
+    await api.updateConversation(item.id, { pinned: !item.pinned });
+    await refreshList();
+    ElMessage.success(item.pinned ? "已取消置顶" : "已置顶会话");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "操作失败");
+  }
+}
+
+function openMoveDialog(item: ConversationSummary) {
+  moveTarget.value = item;
+  moveGroup.value = item.group || "";
+  moveOpen.value = true;
+}
+
+async function submitMove() {
+  if (!moveTarget.value) return;
+  const next = (moveGroup.value || "").trim().slice(0, 64);
+  if (next === (moveTarget.value.group || "")) {
+    moveOpen.value = false;
+    return;
+  }
+  try {
+    await api.updateConversation(moveTarget.value.id, { group: next });
+    await refreshList();
+    moveOpen.value = false;
+    ElMessage.success(next ? `已移至「${next}」` : "已移回未分组");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "移动失败");
+  }
+}
+
+function onConversationCommand(command: string, item: ConversationSummary) {
+  if (command === "rename") void renameConversation(item);
+  else if (command === "delete") void removeConversation(item.id);
+  else if (command === "group") openMoveDialog(item);
+}
+
 onMounted(async () => {
   try {
-    config.value = await api.aiConfig();
+    const cfg = await api.aiConfig();
+    config.value = cfg;
+    const usable = cfg.models.filter((item) => item.configured);
+    let stored = "";
+    try {
+      stored = localStorage.getItem(MODEL_STORAGE_KEY) || "";
+    } catch {
+      stored = "";
+    }
+    if (stored && usable.some((item) => item.id === stored)) {
+      selectedModel.value = stored;
+    } else if (usable.some((item) => item.id === cfg.model)) {
+      selectedModel.value = cfg.model;
+    } else {
+      selectedModel.value = usable[0]?.id || cfg.model;
+    }
   } catch {
     config.value = null;
+    selectedModel.value = "";
   }
   await refreshList();
   if (conversations.value.length) {
@@ -343,21 +662,52 @@ onMounted(async () => {
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--ink-2);
   font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.model-chip.switchable {
+  padding-right: 9px;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    color 0.14s ease,
+    background-color 0.14s ease;
+}
+.model-chip.switchable:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.model-chip.switchable :deep(svg) {
+  color: var(--muted-strong);
+}
+.model-chip.switchable:hover :deep(svg) {
+  color: var(--primary);
+}
+
+.model-chip.switchable:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.model-chip.switchable:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .status-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #c9a45c;
+  background: var(--amber-ink);
 }
 
 .status-dot.online {
-  background: #4f8a5f;
+  background: var(--green-ink);
 }
 
 .assistant-grid {
@@ -365,13 +715,15 @@ onMounted(async () => {
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 20px;
   align-items: stretch;
+  height: clamp(520px, calc(100vh - 190px), 920px);
   margin-top: 10px;
 }
 
 .side-card {
   display: flex;
   flex-direction: column;
-  min-height: 610px;
+  min-height: 0;
+  height: 100%;
   padding-bottom: 6px;
 }
 
@@ -380,82 +732,169 @@ onMounted(async () => {
 }
 
 .side-label {
-  margin: 16px 0 8px;
+  margin: 14px 0 6px;
   color: var(--muted-strong);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.side-label.group-section-label {
+  margin-top: 18px;
 }
 
 .conversation-list {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.conversation {
-  position: relative;
+.group-head {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 28px 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--surface);
-  text-align: left;
-  cursor: pointer;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 2px;
+  padding: 0 8px;
+  color: var(--muted-strong);
 }
-
-.conversation:hover {
-  border-color: #d4dccf;
+.group-head:first-child {
+  margin-top: 0;
 }
-
-.conversation.active {
-  border-color: #c9dbca;
-  background: var(--primary-soft);
-}
-
-.conversation-title {
+.group-name {
   overflow: hidden;
-  color: var(--ink);
+  color: var(--ink-2);
   font-size: var(--fs-xs);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.group-count {
+  min-width: 18px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  font-size: var(--fs-2xs);
+  text-align: center;
+}
 
-.conversation-preview {
+.conversation-wrap {
+  position: relative;
+}
+
+.conversation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.conversation:hover {
+  background: var(--surface-soft);
+}
+
+.conversation:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.conversation.active {
+  background: var(--primary-soft);
+}
+
+.conversation-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
   overflow: hidden;
-  color: var(--ink-2);
+  color: var(--ink);
   font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.conversation-title-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.conversation.active .conversation-title {
+  font-weight: 600;
+}
+.conversation-title svg {
+  flex: none;
+  color: var(--primary);
+}
 
-.conversation-meta {
+.conversation-time {
+  flex: none;
   color: var(--muted-strong);
   font-size: var(--fs-2xs);
 }
-
-.delete {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: grid;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  color: var(--muted-strong);
-  opacity: 0;
-  place-items: center;
+.conversation-wrap:hover .conversation-time,
+.conversation-wrap:focus-within .conversation-time {
+  visibility: hidden;
 }
 
-.conversation:hover .delete {
+/* 悬浮操作：图钉 + 更多，与截图一致，不显示方框底色 */
+.conversation-actions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.14s ease;
+}
+.conversation-wrap:hover .conversation-actions,
+.conversation-actions:focus-within {
   opacity: 1;
 }
-
-.delete:hover {
-  background: var(--red);
-  color: var(--red-ink);
+.icon-act {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-strong);
+  cursor: pointer;
+  place-items: center;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+.icon-act:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.icon-act:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.icon-act:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.icon-act.pin.on {
+  color: var(--primary);
+}
+.icon-act.dots {
+  stroke-width: 2.2;
 }
 
 .side-empty {
@@ -465,10 +904,18 @@ onMounted(async () => {
   line-height: 1.6;
 }
 
+.move-tip {
+  margin: 0 0 10px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
 .chat-card {
   display: flex;
   flex-direction: column;
-  min-height: 610px;
+  min-height: 0;
+  height: 100%;
   padding-bottom: 6px;
 }
 
@@ -483,12 +930,68 @@ onMounted(async () => {
 
 .messages {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 18px;
-  max-height: 440px;
+  min-height: 0;
   padding: 20px 2px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 滚动条：静置时隐藏，滚动时浮现，暖绿胶囊滑块贴合系统视觉 */
+.conversation-list,
+.messages {
+  --scroll-thumb: rgba(46, 91, 69, 0.32);
+  --scroll-thumb-hover: rgba(46, 91, 69, 0.52);
+  /* 非 Chromium 浏览器不预留滚动条宽度，避免挤压内容 */
+  scrollbar-width: none;
+  scrollbar-color: transparent transparent;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .conversation-list,
+  .messages {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  /* 负外边距抵消 6px 滚动条槽宽：滑块落在卡片留白区，内容宽度保持原样、不随滚动跳动 */
+  .conversation-list,
+  .messages {
+    margin-right: -6px;
+  }
+
+  :deep(.conversation-list::-webkit-scrollbar),
+  :deep(.messages::-webkit-scrollbar) {
+    width: 6px;
+    height: 6px;
+    background: transparent;
+  }
+
+  :deep(.conversation-list::-webkit-scrollbar-track),
+  :deep(.messages::-webkit-scrollbar-track) {
+    margin: 4px 0;
+    background: transparent;
+  }
+
+  :deep(.conversation-list::-webkit-scrollbar-thumb),
+  :deep(.messages::-webkit-scrollbar-thumb) {
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    background-clip: padding-box;
+  }
+
+  :deep(.conversation-list.is-scrolling::-webkit-scrollbar-thumb),
+  :deep(.messages.is-scrolling::-webkit-scrollbar-thumb) {
+    background: var(--scroll-thumb);
+  }
+
+  :deep(.conversation-list.is-scrolling::-webkit-scrollbar-thumb:hover),
+  :deep(.messages.is-scrolling::-webkit-scrollbar-thumb:hover) {
+    background: var(--scroll-thumb-hover);
+  }
 }
 
 .welcome {
@@ -502,7 +1005,7 @@ onMounted(async () => {
   width: 46px;
   height: 46px;
   margin: 0 auto 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--primary-soft);
   color: var(--primary);
   place-items: center;
@@ -532,17 +1035,32 @@ onMounted(async () => {
 .prompt {
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
   color: var(--ink-2);
   font-size: var(--fs-xs);
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
-.prompt:hover {
-  border-color: #c9dbca;
+.prompt:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
   color: var(--primary);
+}
+
+.prompt:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.prompt:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .message.user {
@@ -553,11 +1071,11 @@ onMounted(async () => {
 .bubble-user {
   max-width: 74%;
   padding: 11px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--primary-soft);
   color: var(--ink);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
   white-space: pre-wrap;
 }
 
@@ -575,9 +1093,9 @@ onMounted(async () => {
   max-width: 92%;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface-soft);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.75;
 }
 
@@ -586,7 +1104,7 @@ onMounted(async () => {
 }
 
 .markdown {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.75;
   word-break: break-word;
 }
@@ -604,7 +1122,7 @@ onMounted(async () => {
 .markdown :deep(h3),
 .markdown :deep(h4) {
   margin: 12px 0 6px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
   font-weight: 700;
 }
 
@@ -626,16 +1144,16 @@ onMounted(async () => {
 .markdown :deep(code) {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #eef0ea;
+  background: var(--line);
   font-family: Consolas, monospace;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
 }
 
 .markdown :deep(pre) {
   padding: 10px 12px;
   overflow-x: auto;
-  border-radius: 8px;
-  background: #eef0ea;
+  border-radius: var(--radius-sm);
+  background: var(--line);
 }
 
 .markdown :deep(pre code) {
@@ -646,8 +1164,8 @@ onMounted(async () => {
 .markdown :deep(blockquote) {
   margin: 8px 0;
   padding: 6px 12px;
-  border-left: 3px solid #c9dbca;
-  background: #f4f7f2;
+  border-left: 3px solid var(--green-ink);
+  background: var(--primary-soft);
   color: var(--ink-2);
 }
 
@@ -655,7 +1173,7 @@ onMounted(async () => {
   width: 100%;
   margin: 8px 0;
   border-collapse: collapse;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
 }
 
 .markdown :deep(th),
@@ -694,10 +1212,15 @@ onMounted(async () => {
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--primary);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  transition: background-color 0.14s ease;
+}
+
+.source:hover {
+  background: var(--primary-soft);
 }
 
 .typing {
@@ -711,7 +1234,7 @@ onMounted(async () => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #a9b6a7;
+  background: var(--muted);
   animation: blink 1.2s infinite ease-in-out;
 }
 
@@ -742,30 +1265,181 @@ onMounted(async () => {
 
 .composer input {
   flex: 1;
+  min-width: 0;
   height: 42px;
   padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  outline: 0;
+  border-radius: var(--radius-md);
   background: var(--surface);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  outline: none;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .composer input:focus {
-  border-color: #b7cdbb;
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.composer input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 @media (max-width: 1100px) {
   .assistant-grid {
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
   }
 
-  .side-card {
-    min-height: auto;
+  .side-card,
+  .chat-card {
+    min-height: 0;
+    height: auto;
+  }
+
+  .conversation-list {
+    max-height: 320px;
+  }
+
+  .messages {
+    max-height: 60vh;
   }
 
   .prompt-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* 触屏与窄屏没有 hover：会话操作常显，并为标题预留空间 */
+@media (hover: none), (max-width: 900px) {
+  .conversation-actions {
+    opacity: 1;
+  }
+
+  .conversation-time {
+    visibility: hidden;
+  }
+
+  .conversation {
+    padding-right: 58px;
+  }
+}
+
+@media (max-width: 640px) {
+  .page-head {
+    align-items: flex-start;
+  }
+
+  .chat-head {
+    flex-wrap: wrap;
+  }
+
+  .messages {
+    padding: 16px 0;
+  }
+
+  .composer {
+    flex-wrap: wrap;
+  }
+
+  .composer input {
+    flex: 1 1 100%;
+  }
+
+  .composer .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}
+</style>
+
+<style>
+.assistant-model-menu.el-popper {
+  border-radius: var(--radius-lg);
+  padding: 0;
+  border-color: var(--line);
+  box-shadow: 0 10px 28px rgba(31, 45, 35, 0.12);
+}
+.assistant-model-menu .el-dropdown-menu {
+  min-width: 230px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+}
+.assistant-model-menu .el-dropdown-menu__item {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+.assistant-model-menu .el-dropdown-menu__item:not(.is-disabled):hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.model-opt {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.model-opt-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.model-opt-label {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-opt-id {
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+}
+.model-opt.active .model-opt-label {
+  color: var(--primary);
+}
+.model-opt.active svg {
+  color: var(--primary);
+}
+.conversation-menu-popper.el-popper {
+  border-radius: var(--radius-md);
+  border-color: var(--line);
+  box-shadow: 0 8px 24px rgba(31, 45, 35, 0.12);
+}
+.conversation-menu-popper .el-popper__arrow,
+.conversation-menu-popper .el-popper__arrow::before {
+  display: none !important;
+}
+.conversation-menu-popper .el-dropdown-menu {
+  width: 92px;
+  min-width: 92px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+}
+.conversation-menu-popper .el-dropdown-menu__item {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  line-height: 28px;
+}
+.conversation-menu-popper .el-dropdown-menu__item:not(.is-disabled):hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.conversation-menu-popper .el-dropdown-menu__item.danger {
+  color: var(--red-ink);
+}
+.conversation-menu-popper .el-dropdown-menu__item.danger:hover {
+  background: var(--red);
+  color: var(--red-ink);
 }
 </style>

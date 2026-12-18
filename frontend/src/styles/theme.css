@@ -8,28 +8,32 @@
   --muted: #8c918c;
   /* 所有辅助文字（含 10px 微型文字与 placeholder）统一使用，对比度 ≥ 4.5:1 */
   --muted-strong: #6b706b;
+  /* 列表/详情字段空值占位短横线颜色（低饱和浅灰） */
+  --empty-dash: #b0b5ae;
   --el-text-color-placeholder: var(--muted-strong);
   --line: #eaebe5;
+  --line-soft: #f1f2ed;
   --primary: #2e5b45;
   --primary-dark: #244a38;
   --primary-soft: #e8f0e8;
+  /* 语义标签前景色统一压暗至对各自浅底 ≥ 4.5:1，底色保持原样 */
   --violet: #ede9fb;
-  --violet-ink: #6b5bd2;
+  --violet-ink: #5544b5;
   --beige: #f6eedf;
-  --beige-ink: #a87b3f;
+  --beige-ink: #8a632f;
   --beige-ink-strong: #8a632f;
   --amber: #fbe8cf;
-  --amber-ink: #b06a1f;
+  --amber-ink: #92581a;
   --cyan: #dbedf1;
-  --cyan-ink: #2c7488;
+  --cyan-ink: #226478;
   --green: #e4f0e5;
-  --green-ink: #3c7a4a;
+  --green-ink: #32673f;
   --blue: #e2eefb;
-  --blue-ink: #2f6ea8;
+  --blue-ink: #2a6296;
   --red: #f8e7e5;
-  --red-ink: #b4544a;
+  --red-ink: #a3453c;
   --gray: #eff0ec;
-  --gray-ink: #7a7f7a;
+  --gray-ink: #5f635f;
 
   /* 字号阶梯：全站唯一字号来源，禁止在组件里写裸 px。
      11px 是中文可读下限（徽章/紧凑标签），12px 用于元信息，
@@ -47,6 +51,19 @@
   --fs-display: 34px;
 
   --radius: 16px;
+  --radius-lg: 12px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --radius-input: 9px;
+  --radius-pill: 999px;
+  /* 4px 栅格间距阶梯 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --focus-ring: 0 0 0 3px rgba(46, 91, 69, 0.16);
   --shadow: 0 1px 2px rgba(29, 33, 30, 0.04);
 }
 
@@ -104,15 +121,16 @@ button {
 @media (min-width: 1101px) and (min-height: 701px) {
   html:has(.page-fit),
   body:has(.page-fit) {
-    scroll-snap-type: y mandatory;
+    scroll-snap-type: y proximity;
   }
 }
 
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 24px;
+  gap: 12px 24px;
 }
 
 .page-title {
@@ -143,6 +161,26 @@ button {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 18px;
+}
+
+/* 卡片统一头部：图标徽标 + 标题/副标题 */
+.card-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.card-badge {
+  display: grid;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid #d9e5d9;
+  border-radius: 9px;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .card-title {
@@ -221,9 +259,18 @@ button {
   background: #dce9dd;
 }
 
-.btn:disabled {
+/* 小型按钮统一原语：各页不再各自定义 .btn-small / .btn-tiny */
+.btn-small {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 .chip {
@@ -233,11 +280,26 @@ button {
   height: 28px;
   padding: 0 11px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--ink-2);
   font-size: var(--fs-xs);
   cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.chip:not(:disabled):hover {
+  border-color: #c4c8bc;
+  background: var(--surface-soft);
+}
+
+.chip:disabled,
+.chip[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .chip.is-active {
@@ -311,6 +373,18 @@ button {
   cursor: pointer;
 }
 
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:disabled,
+.link[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+  text-decoration: none;
+}
+
 .mono {
   font-family: "SFMono-Regular", Consolas, monospace;
   letter-spacing: 0.2px;
@@ -321,18 +395,69 @@ button {
   background: var(--line);
 }
 
+/* 通用空状态原语：各页按需复用，替换零散的空态实现 */
+/* 字段空值占位：低饱和浅灰短横线「–」，表格单元格水平居中 */
+.empty-dash {
+  color: var(--empty-dash);
+  font-weight: 400;
+  font-style: normal;
+}
+
+td.empty-dash,
+th.empty-dash {
+  text-align: center;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 200px;
+  padding: 40px 16px;
+  color: var(--muted-strong);
+  text-align: center;
+}
+
+.empty-state__icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  place-items: center;
+}
+
+.empty-state__title {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.empty-state__desc {
+  max-width: 46ch;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
 /* Element Plus 统一外观 */
 .el-select__wrapper,
 .el-input__wrapper {
   min-height: 38px;
-  border-radius: 9px;
+  border-radius: var(--radius-input);
   box-shadow: 0 0 0 1px var(--line) inset !important;
   background: var(--surface);
 }
 
 .el-select__wrapper.is-focused,
 .el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 1px #b7cdbb inset !important;
+  box-shadow:
+    0 0 0 1.5px var(--primary) inset,
+    var(--focus-ring) !important;
 }
 
 .el-select__placeholder,
@@ -344,16 +469,22 @@ button {
 .el-form-item__label {
   color: var(--ink-2);
   font-size: var(--fs-sm);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .el-textarea__inner {
-  border-radius: 9px;
+  border-radius: var(--radius-input);
   box-shadow: 0 0 0 1px var(--line) inset !important;
   font-family: inherit;
 }
 
-/* 聚焦态已由外层 wrapper 的描边表达，内部原生输入框不再叠加 focus-visible 方框 */
+.el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1.5px var(--primary) inset,
+    var(--focus-ring) !important;
+}
+
+/* 聚焦态由外层 wrapper / textarea 自身的圆角描边表达，内部原生输入框不再叠加方形焦点框 */
 .el-select__input,
 .el-input__inner,
 .el-textarea__inner {
@@ -361,7 +492,8 @@ button {
 }
 
 .el-dialog {
-  border-radius: 16px;
+  max-width: calc(100vw - 32px);
+  border-radius: var(--radius);
 }
 
 .el-message {
@@ -374,12 +506,28 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .type-fill,
   .coverage-fill,
   .ring-progress,
   a,
-  button {
-    transition: none !important;
+  button,
+  .btn,
+  .chip,
+  .link,
+  .card,
+  .el-dialog,
+  .el-overlay,
+  .el-message,
+  .el-popper,
+  .el-dropdown-menu,
+  .el-select-dropdown {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
   }
 
   .skeleton {

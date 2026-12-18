@@ -1,4 +1,4 @@
-"""审计日志查询：仅管理员可读。"""
+"""审计日志查询：管理员与只读审计员可读。"""
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
@@ -16,5 +16,5 @@ def list_logs(
     action: str = "",
     db: Session = Depends(get_db),
 ) -> dict:
-    auth_service.require_admin(request, db)
+    auth_service.require_admin_or_auditor(request, db)
     return {"items": audit_service.list_logs(db, limit, action)}

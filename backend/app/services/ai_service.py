@@ -1,17 +1,20 @@
 import json
 import time
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import HTTPException
+from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.ai import ChatMessage, Conversation
 from app.models.ip import Deadline, IpAsset
+from app.schemas.ip import ConversationUpdate
 from app.services import ip_service
 
 SYSTEM_PROMPT = (
@@ -26,9 +29,131 @@ SYSTEM_PROMPT = (
     "可以适度使用 1-3 个贴合语义的 emoji（如 📅 ⏰ ✅ ⚠️ 📄），不要每句都加，也不要堆砌。"
 )
 
-ACTIVE_STAGES = ("撰写中", "审核中", "待提交", "提交跟进")
+ACTIVE_STAGES = ("撰写中", "审核中", "待提交", "提交跟进", "已受理", "待答复")
 WEATHER_KEYWORDS = ("天气", "气温", "温度", "下雨", "降雨", "weather")
 _WEATHER_CACHE: dict[str, tuple[float, str]] = {}
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """一个可切换的模型配置；缺省字段回落到 .env 的全局 AI_* 配置。"""
+
+    model: str
+    label: str = ""
+    base_url: str = ""
+    api_key: SecretStr = field(default_factory=lambda: SecretStr(""))
+    # None=沿用全局 AI_THINKING；显式写 ""=该模型不带 thinking 参数
+    thinking: str | None = None
+
+    @property
+    def resolved_base_url(self) -> str:
+        return (self.base_url or settings.ai_base_url).strip()
+
+    @property
+    def resolved_api_key(self) -> str:
+        own = self.api_key.get_secret_value().strip()
+        return own or settings.ai_key
+
+    @property
+    def resolved_thinking(self) -> str:
+        if self.thinking is None:
+            return settings.ai_thinking.strip().lower()
+        return self.thinking.strip().lower()
+
+    @property
+    def resolved_label(self) -> str:
+        return self.label.strip() or self.model
+
+
+def _spec_from_item(item: object) -> ModelSpec | None:
+    if isinstance(item, str):
+        model = item.strip()
+        return ModelSpec(model=model) if model else None
+    if isinstance(item, dict):
+        model = str(item.get("model") or item.get("id") or "").strip()
+        if not model:
+            return None
+        return ModelSpec(
+            model=model,
+            label=str(item.get("label") or "").strip(),
+            base_url=str(item.get("base_url") or "").strip(),
+            api_key=SecretStr(str(item.get("api_key") or "")),
+            thinking=(
+                str(item["thinking"]).strip() if "thinking" in item else None
+            ),
+        )
+    return None
+
+
+def model_options() -> list[ModelSpec]:
+    """解析 AI_MODELS：支持逗号分隔的模型名，或 JSON 数组做逐模型覆盖。
+
+    AI_MODEL 始终作为默认可选模型保留在列表里（若未显式列出则排在最前）。
+    """
+    raw = settings.ai_models.get_secret_value().strip()
+    specs: list[ModelSpec] = []
+    if raw:
+        if raw.startswith("["):
+            try:
+                items = json.loads(raw)
+            except ValueError:
+                items = []
+            if isinstance(items, list):
+                specs = [spec for spec in (_spec_from_item(it) for it in items) if spec]
+        else:
+            for part in raw.replace(";", ",").replace("\n", ",").split(","):
+                spec = _spec_from_item(part)
+                if spec:
+                    specs.append(spec)
+    default_model = settings.ai_model.strip()
+    if not specs:
+        specs = [ModelSpec(model=default_model)]
+    elif not any(spec.model == default_model for spec in specs):
+        specs.insert(0, ModelSpec(model=default_model))
+    # 按模型名去重，保留先出现的配置
+    seen: set[str] = set()
+    unique: list[ModelSpec] = []
+    for spec in specs:
+        if spec.model in seen:
+            continue
+        seen.add(spec.model)
+        unique.append(spec)
+    return unique
+
+
+def public_ai_config() -> dict:
+    options = model_options()
+    models = [
+        {
+            "id": spec.model,
+            "label": spec.resolved_label,
+            "configured": bool(spec.resolved_api_key),
+        }
+        for spec in options
+    ]
+    return {
+        "model": settings.ai_model,
+        "models": models,
+        "base_url": settings.ai_base_url,
+        "configured": any(item["configured"] for item in models),
+    }
+
+
+def resolve_model(model_id: str | None = None) -> ModelSpec:
+    options = model_options()
+    if model_id:
+        wanted = model_id.strip()
+        for spec in options:
+            if spec.model == wanted:
+                return spec
+        raise HTTPException(
+            status_code=400,
+            detail=f"模型「{model_id}」未配置，请在项目根目录 .env 的 AI_MODELS 中添加",
+        )
+    for spec in options:
+        if spec.model == settings.ai_model.strip():
+            return spec
+    return options[0]
 
 
 def _now_text() -> str:
@@ -186,6 +311,8 @@ def _conversation_payload(conversation: Conversation, session: Session) -> dict:
         "id": conversation.id,
         "title": conversation.title,
         "asset_id": conversation.asset_id,
+        "group": conversation.group or "",
+        "pinned": bool(conversation.pinned),
         "updated_at": conversation.updated_at,
         "message_count": count,
         "preview": (last.content[:60] if last else "尚未开始对话"),
@@ -194,17 +321,59 @@ def _conversation_payload(conversation: Conversation, session: Session) -> dict:
 
 def list_conversations(session: Session) -> dict:
     rows = session.scalars(
-        select(Conversation).order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+        select(Conversation).order_by(
+            Conversation.pinned.desc(),
+            Conversation.updated_at.desc(),
+            Conversation.id.desc(),
+        )
     ).all()
+    config = public_ai_config()
+    groups = sorted(
+        {
+            (item.group or "").strip()
+            for item in rows
+            if (item.group or "").strip()
+        }
+    )
     return {
         "items": [_conversation_payload(item, session) for item in rows],
-        "model": settings.ai_model,
-        "configured": bool(settings.ai_key),
+        "groups": groups,
+        "model": config["model"],
+        "configured": config["configured"],
     }
 
 
-def create_conversation(session: Session, title: str = "", asset_id: int | None = None) -> dict:
-    conversation = Conversation(title=(title.strip() or "新对话"), asset_id=asset_id)
+def update_conversation(
+    session: Session, conversation_id: int, patch: ConversationUpdate
+) -> dict | None:
+    conversation = session.get(Conversation, conversation_id)
+    if not conversation:
+        return None
+    if patch.title is not None:
+        title = patch.title.strip()
+        if not title:
+            raise HTTPException(status_code=422, detail="会话标题不能为空")
+        conversation.title = title[:128]
+    if patch.group is not None:
+        conversation.group = patch.group.strip()[:64]
+    if patch.pinned is not None:
+        conversation.pinned = bool(patch.pinned)
+    session.commit()
+    session.refresh(conversation)
+    return _conversation_payload(conversation, session)
+
+
+def create_conversation(
+    session: Session,
+    title: str = "",
+    asset_id: int | None = None,
+    group: str = "",
+) -> dict:
+    conversation = Conversation(
+        title=(title.strip() or "新对话"),
+        asset_id=asset_id,
+        group=(group or "").strip()[:64],
+    )
     session.add(conversation)
     session.commit()
     return _conversation_payload(conversation, session)
@@ -237,18 +406,22 @@ def delete_conversation(session: Session, conversation_id: int) -> bool:
     return True
 
 
-async def _call_model(messages: list[dict], max_tokens: int = 1500) -> str:
-    if not settings.ai_key:
+async def _call_model(
+    messages: list[dict], max_tokens: int = 1500, model: str | None = None
+) -> str:
+    spec = resolve_model(model)
+    api_key = spec.resolved_api_key
+    if not api_key:
         raise HTTPException(status_code=503, detail="未配置 AI_API_KEY，已回退本地规则")
-    url = settings.ai_base_url.rstrip("/") + "/chat/completions"
+    url = spec.resolved_base_url.rstrip("/") + "/chat/completions"
     payload = {
-        "model": settings.ai_model,
+        "model": spec.model,
         "messages": messages,
         "temperature": 0.4,
         "max_tokens": max_tokens,
     }
     # 智谱 GLM 思考模型控制：max_tokens 含思考消耗，需留足余量避免 content 为空
-    thinking = settings.ai_thinking.strip().lower()
+    thinking = spec.resolved_thinking
     if thinking in ("low", "high", "max"):
         payload["thinking"] = {"type": "enabled", "effort": thinking}
     elif thinking == "disabled":
@@ -258,7 +431,7 @@ async def _call_model(messages: list[dict], max_tokens: int = 1500) -> str:
             response = await client.post(
                 url,
                 headers={
-                    "Authorization": f"Bearer {settings.ai_key}",
+                    "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
@@ -291,10 +464,13 @@ async def complete(messages: list[dict], max_tokens: int = 8000) -> str:
     return await _call_model(messages, max_tokens=max_tokens)
 
 
-async def send_message(session: Session, conversation_id: int, content: str) -> dict:
+async def send_message(
+    session: Session, conversation_id: int, content: str, model: str | None = None
+) -> dict:
     conversation = session.get(Conversation, conversation_id)
     if not conversation:
         raise HTTPException(status_code=404, detail="对话不存在")
+    spec = resolve_model(model)
 
     user_message = ChatMessage(
         conversation_id=conversation.id, role="user", content=content.strip()
@@ -327,7 +503,7 @@ async def send_message(session: Session, conversation_id: int, content: str) -> 
     sources: list[dict] = []
     mode = "大模型"
     try:
-        answer = await _call_model(messages)
+        answer = await _call_model(messages, model=spec.model)
         sources = _detect_sources(session, conversation, answer)
     except HTTPException as exc:
         if exc.status_code == 503:
@@ -353,6 +529,7 @@ async def send_message(session: Session, conversation_id: int, content: str) -> 
         "conversation_id": conversation.id,
         "title": conversation.title,
         "mode": mode,
+        "model": spec.model if mode == "大模型" else "本地规则",
         "user": _message_payload(user_message),
         "assistant": _message_payload(assistant_message),
     }

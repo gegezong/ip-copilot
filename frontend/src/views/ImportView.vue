@@ -1,8 +1,8 @@
 <template>
   <div class="page import-page">
-    <router-link class="back-link" to="/assets">
+    <router-link class="back-link" :to="backLink.to">
       <AppIcon name="chevron-left" :size="14" />
-      返回案件列表
+      {{ backLink.label }}
     </router-link>
 
     <div class="import-head">
@@ -189,17 +189,37 @@
                 </td>
                 <td class="col-sheet" :title="row.sheet">{{ row.sheet }}</td>
                 <td class="col-row">{{ row.excel_row }}</td>
-                <td class="col-name" :title="row.name">
-                  {{ row.name || "—" }}
+                <td
+                  class="col-name"
+                  :class="{ 'empty-dash': !row.name }"
+                  :title="row.name"
+                >
+                  {{ row.name || "–" }}
                   <span v-if="row.duplicate" class="dup-flag" title="系统中已存在相同专利号或名称">已存在</span>
                 </td>
-                <td class="col-no" :title="row.patent_no">{{ row.patent_no || "—" }}</td>
+                <td
+                  class="col-no"
+                  :class="{ 'empty-dash': !row.patent_no }"
+                  :title="row.patent_no"
+                >
+                  {{ row.patent_no || "–" }}
+                </td>
                 <td><span class="tag" :class="typeTone(row)">{{ row.raw_type || "未识别" }}</span></td>
-                <td><span class="tag" :class="statusTone(row)">{{ row.stage || row.legal_status || "—" }}</span></td>
-                <td class="col-date">{{ fmtDate(row.filed_on) }}</td>
-                <td class="col-date">{{ fmtDate(row.granted_on) }}</td>
-                <td class="col-agency">{{ row.agency || "—" }}</td>
-                <td class="col-date">{{ fmtDate(row.fee_due) }}</td>
+                <td :class="{ 'empty-dash': !(row.stage || row.legal_status) }">
+                  <span v-if="row.stage || row.legal_status" class="tag" :class="statusTone(row)">{{
+                    row.stage || row.legal_status
+                  }}</span>
+                  <span v-else>–</span>
+                </td>
+                <td class="col-date" :class="{ 'empty-dash': !row.filed_on }">{{ fmtDate(row.filed_on) }}</td>
+                <td class="col-date" :class="{ 'empty-dash': !row.granted_on }">{{ fmtDate(row.granted_on) }}</td>
+                <td
+                  class="col-agency"
+                  :class="{ 'empty-dash': !row.agency }"
+                >
+                  {{ row.agency || "–" }}
+                </td>
+                <td class="col-date" :class="{ 'empty-dash': !row.fee_due }">{{ fmtDate(row.fee_due) }}</td>
                 <td class="col-verdict">
                   <span class="tag" :class="verdictTone(row)" :title="row.reason">{{ row.verdict }}</span>
                 </td>
@@ -291,8 +311,20 @@
             <tbody>
               <tr v-for="(item, index) in result.failures" :key="`${item.sheet}-${item.excel_row}-${index}`">
                 <td class="col-row">{{ item.excel_row }}</td>
-                <td class="col-name" :title="item.name">{{ item.name || "—" }}</td>
-                <td class="col-sheet" :title="item.sheet">{{ item.sheet || "—" }}</td>
+                <td
+                  class="col-name"
+                  :class="{ 'empty-dash': !item.name }"
+                  :title="item.name"
+                >
+                  {{ item.name || "–" }}
+                </td>
+                <td
+                  class="col-sheet"
+                  :class="{ 'empty-dash': !item.sheet }"
+                  :title="item.sheet"
+                >
+                  {{ item.sheet || "–" }}
+                </td>
                 <td class="col-reason fail-reason">{{ item.reason }}</td>
               </tr>
             </tbody>
@@ -337,6 +369,10 @@ import type {
   ImportVerdict,
 } from "@/types/import";
 import { formatSize } from "@/utils/format";
+import { useBackLink } from "@/utils/breadcrumb";
+
+// 「返回」沿访问路径原路返回；直接打开导入页时兜底回案件列表
+const backLink = useBackLink({ label: "返回案件列表", to: "/assets" });
 
 const step = ref<1 | 2 | 3>(1);
 const file = ref<File | null>(null);
@@ -476,7 +512,7 @@ function restart() {
 }
 
 function fmtDate(value: string): string {
-  return value ? value.replaceAll("-", "/") : "—";
+  return value ? value.replaceAll("-", "/") : "–";
 }
 
 function typeTone(row: ImportRow): string {
@@ -821,12 +857,6 @@ function verdictTone(row: ImportRow): string {
   margin-bottom: 14px;
 }
 
-.btn-small {
-  height: 32px;
-  padding: 0 12px;
-  font-size: var(--fs-xs);
-}
-
 .preview-toolbar {
   display: flex;
   align-items: center;
@@ -905,6 +935,13 @@ function verdictTone(row: ImportRow): string {
   border-bottom: none;
 }
 
+.preview-table td.empty-dash,
+.detail-table td.empty-dash {
+  color: var(--empty-dash);
+  font-weight: 400;
+  text-align: center;
+}
+
 .preview-table tbody tr:hover {
   background: var(--surface-soft);
 }
@@ -931,7 +968,7 @@ function verdictTone(row: ImportRow): string {
 
 .row-check:disabled {
   cursor: not-allowed;
-  opacity: 0.4;
+  opacity: 0.5;
 }
 
 .col-sheet {
@@ -1149,8 +1186,8 @@ function verdictTone(row: ImportRow): string {
   gap: 10px;
   min-width: 240px;
   padding: 12px 18px;
-  border: 1px solid #c6e0ca;
-  border-radius: 12px;
+  border: 1px solid var(--green-ink);
+  border-radius: var(--radius-lg);
   background: var(--green);
   color: var(--green-ink);
   box-shadow: 0 8px 24px rgba(29, 33, 30, 0.1);

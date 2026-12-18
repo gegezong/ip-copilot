@@ -33,6 +33,7 @@ coverage/
 
 # 工具/IDE 产物
 .screenshots/
+.tmp-shot/
 .workbuddy/
 .trae/
 .idea/

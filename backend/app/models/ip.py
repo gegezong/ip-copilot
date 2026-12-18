@@ -77,7 +77,7 @@ class IpAsset(Base):
     filed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     granted_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     stage: Mapped[str] = mapped_column(String(32), default="撰写中", index=True)
-    legal_status: Mapped[str] = mapped_column(String(32), default="待核实", index=True)
+    legal_status: Mapped[str] = mapped_column(String(32), default="未提交", index=True)
     template_id: Mapped[int | None] = mapped_column(
         ForeignKey("workflow_templates.id"), nullable=True
     )
@@ -86,6 +86,11 @@ class IpAsset(Base):
     rd_code: Mapped[str] = mapped_column(String(64), default="")
     pledge_status: Mapped[str] = mapped_column(String(8), default="否")
     note: Mapped[str] = mapped_column(Text, default="")
+    # 逾期处理：最近一次处理动作（延期/已处理/转失效/指派跟进）与留痕
+    overdue_action: Mapped[str] = mapped_column(String(16), default="")
+    overdue_note: Mapped[str] = mapped_column(String(256), default="")
+    overdue_handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    overdue_handled_by: Mapped[str] = mapped_column(String(64), default="")
     source_sheet: Mapped[str] = mapped_column(String(128), default="")
     source_row: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -109,17 +114,42 @@ class Deadline(Base):
 
 
 class Task(Base):
+    """统一待办主表。
+
+    由原 tasks 表扩展而来：source_type 是权威来源字段，kind 仅保留兼容旧展示。
+    """
+
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     asset_id: Mapped[int | None] = mapped_column(ForeignKey("ip_assets.id"), nullable=True)
     title: Mapped[str] = mapped_column(String(128))
-    assignee: Mapped[str] = mapped_column(String(64), default="")
+    assignee: Mapped[str] = mapped_column(String(64), default="", index=True)
     status: Mapped[str] = mapped_column(String(16), default="待处理", index=True)
     priority: Mapped[str] = mapped_column(String(8), default="普通")
-    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(32), default="材料准备")
+    # --- 待办中心扩展字段 ---
+    reviewer: Mapped[str] = mapped_column(String(64), default="", index=True)
+    created_by: Mapped[str] = mapped_column(String(64), default="system")
+    completed_by: Mapped[str] = mapped_column(String(64), default="")
+    source_type: Mapped[str] = mapped_column(String(24), default="manual", index=True)
+    source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    rule_key: Mapped[str] = mapped_column(String(64), default="")
+    dedupe_key: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, unique=True, index=True
+    )
+    starred: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 外部对接人（选填）；内部跟进人复用 assignee 字段
+    external_owner: Mapped[str] = mapped_column(String(64), default="")
+    tags: Mapped[str] = mapped_column(Text, default="[]")
+    note: Mapped[str] = mapped_column(Text, default="")
+    manual_override: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ReviewItem(Base):
@@ -133,6 +163,26 @@ class ReviewItem(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # --- 待办中心扩展字段 ---
+    todo_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tasks.id"), nullable=True, index=True
+    )
+    decided_by: Mapped[str] = mapped_column(String(64), default="")
+    checklist_checked: Mapped[str] = mapped_column(Text, default="[]")
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class TodoTag(Base):
+    """待办标签字典；删除时禁用而非物理删除。"""
+
+    __tablename__ = "todo_tags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True)
+    color: Mapped[str] = mapped_column(String(16), default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class Activity(Base):
@@ -142,6 +192,7 @@ class Activity(Base):
     asset_id: Mapped[int | None] = mapped_column(ForeignKey("ip_assets.id"), nullable=True)
     title: Mapped[str] = mapped_column(String(128))
     detail: Mapped[str] = mapped_column(String(256), default="")
+    operator: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -194,3 +245,31 @@ class CommunicationLog(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     created_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class ProgressEvent(Base):
+    """进展地图事件：用户通过自由表单登记的案件跟进事件。
+
+    与固定阶段模板解耦：事件类型/来源均可自定义，阶段变更仅作为事件属性记录，
+    并在填写了目标阶段时同步案件主阶段，保证列表与流程卡片口径一致。
+    """
+
+    __tablename__ = "progress_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("ip_assets.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(48), index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    source: Mapped[str] = mapped_column(String(24), default="内部记录")
+    source_detail: Mapped[str] = mapped_column(String(128), default="")
+    handler: Mapped[str] = mapped_column(String(64), default="")
+    stage_from: Mapped[str] = mapped_column(String(32), default="")
+    stage_to: Mapped[str] = mapped_column(String(32), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    # 源材料名称列表（JSON 数组文本，可引用已归档文件名或直接手写材料名）
+    materials: Mapped[str] = mapped_column(Text, default="[]")
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True, onupdate=func.now()
+    )

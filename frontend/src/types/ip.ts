@@ -27,6 +27,12 @@ export interface AssetBrief {
   due_on: string | null;
   due_label: string;
   days_left: number | null;
+  overdue: boolean;
+  overdue_days: number;
+  overdue_action: string;
+  overdue_note: string;
+  overdue_handled_at: string | null;
+  overdue_handled_by: string;
   fee_due: string | null;
   fee_status: string;
   fee_amount: number;
@@ -114,6 +120,8 @@ export interface WorkflowContext {
   close_stages: string[];
   current_stage: string;
   current_status: string;
+  /** 推进弹窗的「建议法律状态」默认值（可修改，阶段与法律状态已解耦） */
+  next_legal_suggestion: string;
   current_index: number | null;
   next_stage: string;
   prev_stage: string;
@@ -139,6 +147,11 @@ export interface AssetDetail extends AssetBrief {
     due_on: string;
     status: string;
     verified: boolean;
+    amount: number;
+    note: string;
+    days_left: number | null;
+    due_label: string;
+    overdue: boolean;
   }[];
   tasks: {
     id: number;
@@ -162,6 +175,8 @@ export interface AssetDetail extends AssetBrief {
     id: number;
     title: string;
     detail: string;
+    operator: string;
+    category: ActivityCategory;
     created_at: string;
   }[];
   next_action: {
@@ -205,12 +220,64 @@ export interface DeadlineItem {
   due_label: string;
   status: string;
   verified: boolean;
+  amount?: number;
+  note?: string;
+  overdue?: boolean;
+  overdue_days?: number;
+}
+
+export interface DeadlineUpdateInput {
+  title?: string;
+  kind?: string;
+  due_on?: string;
+  status?: string;
+  amount?: number;
+  note?: string;
+}
+
+export interface DeadlineOverdueInput {
+  action: "延期" | "已处理" | "指派跟进";
+  new_due_on?: string;
+  assignee?: string;
+  note?: string;
+}
+
+/** 期限办理：办结 / 延期 / 指派跟进，不要求已逾期 */
+export interface DeadlineHandleInput {
+  action: "办结" | "延期" | "指派跟进";
+  new_due_on?: string;
+  assignee?: string;
+  note?: string;
+}
+
+/** 期限办理弹窗所需的最小期限信息，兼容 DeadlineItem 与案件详情里的精简期限 */
+export interface DeadlineHandleItem {
+  id: number;
+  title: string;
+  kind?: string;
+  due_on: string;
+  status?: string;
+  asset_name?: string;
+  case_no?: string;
+  owner?: string;
+  note?: string;
+  days_left?: number | null;
+  due_label?: string;
+  overdue?: boolean;
+  overdue_days?: number;
 }
 
 export interface Overview {
   metrics: Metric[];
   stage_distribution: { stage: string; count: number; hint: string }[];
-  status_distribution: { name: string; value: number; tone: string }[];
+  status_distribution: {
+    key?: string;
+    name: string;
+    value: number;
+    tone: string;
+    color?: string;
+    hint?: string;
+  }[];
   ip_type_distribution: { name: string; value: number }[];
   grant_rates: {
     overall: number | null;
@@ -245,6 +312,7 @@ export interface Overview {
     asset_id: number | null;
     title: string;
     asset_name: string;
+    asset_stage: string;
     assignee: string;
     due_on: string | null;
     status: string;
@@ -263,14 +331,31 @@ export interface Overview {
     due_label: string;
     verified: boolean;
   }[];
-  recent_activities: {
-    id: number;
-    title: string;
-    detail: string;
-    asset_name: string;
-    created_at: string;
-  }[];
+  recent_activities: ActivityItem[];
+  activity_total: number;
   total_assets: number;
+}
+
+export type ActivityCategory = "案件" | "流程" | "待办" | "期限" | "系统";
+
+export interface ActivityItem {
+  id: number;
+  title: string;
+  detail: string;
+  asset_id: number | null;
+  asset_name: string;
+  operator: string;
+  category: ActivityCategory;
+  source: "案件" | "系统";
+  created_at: string;
+}
+
+export interface ActivityFeed {
+  items: ActivityItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  categories: { name: ActivityCategory; count: number }[];
 }
 
 export interface WorkflowPayload {
@@ -285,7 +370,36 @@ export interface WorkflowPayload {
   metrics: Metric[];
 }
 
-export type SystemRole = "admin" | "operator" | "viewer";
+export type SystemRole = "admin" | "auditor" | "operator" | "viewer";
+
+export type PermissionMode = "admin" | "viewer" | "default" | "custom";
+
+export interface FeaturePermission {
+  key: string;
+  label: string;
+  group: string;
+  desc: string;
+}
+
+export interface PermissionTemplate {
+  id: string;
+  name: string;
+  desc: string;
+  features: string[];
+}
+
+export interface AuditLogItem {
+  id: number;
+  actor_name: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  detail: string;
+  client_ip: string;
+  request_id: string;
+  created_at: string;
+}
 
 export interface TeamMember {
   id: number;
@@ -298,6 +412,37 @@ export interface TeamMember {
   active: boolean;
   workload: number;
   last_active: string | null;
+  permission_mode: PermissionMode;
+  permissions_custom: string[] | null;
+  permissions_effective: string[];
+  must_change_password: boolean;
+  last_login_at: string | null;
+  last_login_ip: string;
+  active_sessions: number;
+  dingtalk_bound: boolean;
+  dingtalk_nick: string;
+  temp_password_expires_at: string | null;
+  /** 仅新增成员响应返回一次：系统生成的一次性临时密码 */
+  temp_password?: string;
+}
+
+export interface MemberHandoverSummary {
+  member_id: number;
+  name: string;
+  username: string;
+  active: boolean;
+  asset_count: number;
+  task_count: number;
+}
+
+export interface MemberHandoverResult {
+  member_id: number;
+  name: string;
+  to_member_id: number;
+  to_name: string;
+  asset_count: number;
+  task_count: number;
+  disabled: boolean;
 }
 
 export interface BusinessRoleMember {
@@ -332,6 +477,9 @@ export interface TeamPayload {
   roles: BusinessRole[];
   distribution: { name: string; count: number }[];
   policy: { admins: string[]; current_operator: string };
+  permission_feature_catalog: FeaturePermission[];
+  permission_defaults: string[];
+  permission_templates: PermissionTemplate[];
 }
 
 export interface ReviewPayload {
@@ -365,6 +513,8 @@ export interface ConversationSummary {
   id: number;
   title: string;
   asset_id: number | null;
+  group: string;
+  pinned: boolean;
   updated_at: string;
   message_count: number;
   preview: string;
@@ -385,8 +535,15 @@ export interface ConversationDetail {
   messages: ConversationMessage[];
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+  configured: boolean;
+}
+
 export interface AiConfig {
   model: string;
+  models: AiModelOption[];
   base_url: string;
   configured: boolean;
 }
@@ -418,12 +575,15 @@ export type TransitionAction =
   | "set_stage"
   | "set_type"
   | "close"
-  | "reopen";
+  | "reopen"
+  | "set_status";
 
 export interface TransitionInput {
   action: TransitionAction;
   target?: string;
   ip_type?: string;
+  /** 显式指定的目标法律状态；缺省时由后端按阶段带出建议值 */
+  legal_status?: string;
   operator?: string;
   note?: string;
   due_on?: string;
@@ -466,4 +626,35 @@ export interface AssetCreateInput {
   fee_due?: string | null;
   fee_amount?: number;
   fee_status?: string;
+}
+
+/** 进展地图：用户自由登记的跟进事件 */
+export interface ProgressEvent {
+  id: number;
+  asset_id: number;
+  event_type: string;
+  /** ISO 时间字符串（UTC naive，前端按本地时区渲染） */
+  occurred_at: string;
+  source: string;
+  source_detail: string;
+  handler: string;
+  stage_from: string;
+  stage_to: string;
+  content: string;
+  materials: string[];
+  created_by: string;
+  created_at: string;
+  updated_at: string | null;
+}
+
+export interface ProgressEventInput {
+  event_type: string;
+  /** ISO 8601（带时区偏移） */
+  occurred_at: string;
+  source: string;
+  source_detail?: string;
+  handler?: string;
+  stage_to?: string;
+  content?: string;
+  materials?: string[];
 }

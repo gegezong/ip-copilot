@@ -6,7 +6,7 @@ import urllib.parse
 from datetime import date
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
@@ -14,18 +14,22 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import SessionLocal, get_db
-from app.models.ip import CommunicationLog, IpAsset, IpDocument
+from app.models.ip import Activity, CommunicationLog, IpAsset, IpDocument, ProgressEvent
 from app.schemas.ip import AssetExportRequest
 from app.services import export_service, ip_service
 from app.schemas.ip import (
     AssetCreate,
+    AssetSelectionExportRequest,
     AssetUpdate,
     BatchTransitionCreate,
     ImportCommitPayload,
+    OverdueHandle,
+    ProgressEventCreate,
+    ProgressEventUpdate,
     TransitionCreate,
 )
 from app.services import import_service, ip_service
-from app.services.ip_service import TransitionError
+from app.services.ip_service import OverdueError, TransitionError
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -61,8 +65,12 @@ def list_assets(
     center: str = "",
     owner: str = "",
     agency: str = "",
+    legal_status: str = "",
+    date_field: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
     page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: int = Query(10, ge=1, le=200),
     db: Session = Depends(get_db),
 ) -> dict:
     return ip_service.list_assets(
@@ -74,14 +82,56 @@ def list_assets(
         center=center,
         owner=owner,
         agency=agency,
+        legal_status=legal_status,
+        date_field=date_field,
+        date_from=date_from,
+        date_to=date_to,
         page=page,
         page_size=page_size,
     )
 
 
+@router.get("/ids")
+def list_asset_ids(
+    search: str = "",
+    stage: str = "",
+    ip_type: str = "",
+    company: str = "",
+    center: str = "",
+    owner: str = "",
+    agency: str = "",
+    legal_status: str = "",
+    date_field: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    """按当前筛选条件返回全部案件 ID（不分页），供批量处理「全选列表」使用。
+
+    必须声明在 /{asset_id} 之前，否则会被详情路由吞掉。
+    """
+    return ip_service.list_asset_ids(
+        db,
+        search=search,
+        stage=stage,
+        ip_type=ip_type,
+        company=company,
+        center=center,
+        owner=owner,
+        agency=agency,
+        legal_status=legal_status,
+        date_field=date_field,
+        date_from=date_from,
+        date_to=date_to,
+    )
+
+
 @router.post("", status_code=201)
 def create_asset(payload: AssetCreate, db: Session = Depends(get_db)) -> dict:
-    return ip_service.create_asset(db, payload)
+    try:
+        return ip_service.create_asset(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/batch-transition")
@@ -117,6 +167,28 @@ async def export_assets(payload: AssetExportRequest, db: Session = Depends(get_d
             "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
             "X-AI-Report": "1" if analysis else "0",
         },
+    )
+
+
+@router.post("/export-selection")
+async def export_selection_assets(
+    payload: AssetSelectionExportRequest, db: Session = Depends(get_db)
+) -> Response:
+    """局部导出：仅导出勾选案件的纯 Excel 表格（无图表与 AI 分析），只读账号可用。"""
+
+    def _build() -> tuple[bytes, str]:
+        with SessionLocal() as export_db:
+            return export_service.export_selection(export_db, payload.ids, payload.fields)
+
+    try:
+        content, filename = await run_in_threadpool(_build)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    quoted = urllib.parse.quote(filename)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
     )
 
 
@@ -227,8 +299,36 @@ def get_asset(asset_id: int, db: Session = Depends(get_db)) -> dict:
 
 @router.patch("/{asset_id}")
 def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_db)) -> dict:
-    detail = ip_service.update_asset(db, asset_id, payload)
+    try:
+        detail = ip_service.update_asset(db, asset_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not detail:
+        raise HTTPException(status_code=404, detail="案件不存在")
+    return detail
+
+
+@router.post("/{asset_id}/overdue-handle")
+def handle_overdue_asset(
+    asset_id: int,
+    payload: OverdueHandle,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    """逾期处理闭环：延期 / 标记已处理 / 转失效 / 指派跟进，返回更新后的案件详情。"""
+    current = getattr(request.state, "user", None)
+    operator = (
+        payload.operator
+        or getattr(current, "display_name", "")
+        or getattr(current, "username", "")
+        or ""
+    ).strip()[:64]
+    payload.operator = operator
+    try:
+        detail = ip_service.handle_overdue(db, asset_id, payload)
+    except OverdueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if detail is None:
         raise HTTPException(status_code=404, detail="案件不存在")
     return detail
 
@@ -243,6 +343,7 @@ def delete_asset(asset_id: int, db: Session = Depends(get_db)) -> None:
 @router.post("/{asset_id}/documents", status_code=201)
 async def upload_document(
     asset_id: int,
+    request: Request,
     file: UploadFile = File(...),
     category: str = Form("技术交底书"),
     db: Session = Depends(get_db),
@@ -270,6 +371,15 @@ async def upload_document(
         size_bytes=len(content),
     )
     db.add(document)
+    current = getattr(request.state, "user", None)
+    db.add(
+        Activity(
+            asset_id=asset.id,
+            title="上传文档",
+            detail=f"{document.category}：{document.name}"[:240],
+            operator=(getattr(current, "username", "") or "")[:64],
+        )
+    )
     db.commit()
     db.refresh(document)
     return {
@@ -369,6 +479,7 @@ def list_communications(asset_id: int, db: Session = Depends(get_db)) -> dict:
 @router.post("/{asset_id}/communications", status_code=201)
 async def create_communication(
     asset_id: int,
+    request: Request,
     kind: str = Form("微信"),
     contact: str = Form(""),
     happened_on: str = Form(""),
@@ -412,6 +523,16 @@ async def create_communication(
         created_by=(created_by or "").strip()[:64],
     )
     db.add(row)
+    current = getattr(request.state, "user", None)
+    comm_detail = f"{row.kind}：{row.summary or row.contact or '已登记沟通记录'}"
+    db.add(
+        Activity(
+            asset_id=asset_id,
+            title="新增沟通留痕",
+            detail=comm_detail[:240],
+            operator=(getattr(current, "username", "") or row.created_by or "")[:64],
+        )
+    )
     db.commit()
     return _comm_dict(row)
 
@@ -452,3 +573,73 @@ def download_communication_file(
         headers={"Content-Disposition": disposition},
         filename=None,
     )
+
+
+# ---------------------------------------------------------------------------
+# 进展地图：自主进展事件（自由表单，不绑定固定阶段模板）
+# ---------------------------------------------------------------------------
+
+
+def _event_operator(request: Request) -> str:
+    current = getattr(request.state, "user", None)
+    return (
+        getattr(current, "display_name", "")
+        or getattr(current, "username", "")
+        or ""
+    ).strip()[:64]
+
+
+@router.get("/{asset_id}/progress-events")
+def list_progress_events(asset_id: int, db: Session = Depends(get_db)) -> dict:
+    if db.get(IpAsset, asset_id) is None:
+        raise HTTPException(status_code=404, detail="案件不存在")
+    return {"items": ip_service.list_progress_events(db, asset_id)}
+
+
+@router.post("/{asset_id}/progress-events", status_code=201)
+def create_progress_event(
+    asset_id: int,
+    payload: ProgressEventCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return ip_service.create_progress_event(
+            db, asset_id, payload, operator=_event_operator(request)
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.patch("/{asset_id}/progress-events/{event_id}")
+def update_progress_event(
+    asset_id: int,
+    event_id: int,
+    payload: ProgressEventUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    # 校验事件归属，避免跨案件改写
+    row = db.get(ProgressEvent, event_id)
+    if row is None or row.asset_id != asset_id:
+        raise HTTPException(status_code=404, detail="进展事件不存在")
+    try:
+        return ip_service.update_progress_event(
+            db, event_id, payload, operator=_event_operator(request)
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/{asset_id}/progress-events/{event_id}", status_code=204)
+def delete_progress_event(
+    asset_id: int, event_id: int, db: Session = Depends(get_db)
+) -> Response:
+    row = db.get(ProgressEvent, event_id)
+    if row is None or row.asset_id != asset_id:
+        raise HTTPException(status_code=404, detail="进展事件不存在")
+    try:
+        ip_service.delete_progress_event(db, event_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(status_code=204)

@@ -105,12 +105,23 @@ def test_templates_crud_and_default_seeded(client: TestClient) -> None:
     assert updated.status_code == 200
     assert updated.json()["stages"] == ["撰写中", "待提交"]
 
-    # 阶段不在字典中 → 409
-    bad = client.post(
+    # 自定义阶段会自动登记进阶段字典，模板可直接创建
+    custom = client.post(
         "/api/v1/settings/templates",
-        json={"name": "坏模板", "description": "", "stages": ["不存在阶段"]},
+        json={"name": "自定义流程", "description": "", "stages": ["不存在阶段"]},
     )
-    assert bad.status_code == 409
+    assert custom.status_code == 201
+    stage_names = [
+        item["name"] for item in client.get("/api/v1/settings").json()["dicts"]["stage"]
+    ]
+    assert "不存在阶段" in stage_names
+
+    # 模板内阶段重复仍然拒绝
+    duplicated = client.post(
+        "/api/v1/settings/templates",
+        json={"name": "重复阶段", "description": "", "stages": ["撰写中", "撰写中"]},
+    )
+    assert duplicated.status_code == 409
 
     deleted = client.delete(f"/api/v1/settings/templates/{template_id}")
     assert deleted.status_code == 204
@@ -131,7 +142,7 @@ def test_asset_template_and_stage_flow(client: TestClient) -> None:
 
     detail = client.get(f"/api/v1/assets/{asset_id}").json()
     stage_names = [item["name"] for item in detail["stage_flow"]]
-    assert stage_names == ["草稿", "撰写中", "审核中", "待提交", "提交跟进", "已授权"]
+    assert stage_names == ["草稿", "撰写中", "审核中", "待提交", "提交跟进", "待答复", "已授权"]
     current = [item for item in detail["stage_flow"] if item["state"] == "当前环节"]
     assert current[0]["name"] == "撰写中"
 
@@ -170,18 +181,164 @@ def test_create_deadline(client: TestClient) -> None:
 
 
 def test_invite_member(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/team",
-        json={"name": "新成员", "email": "new@example.com", "role": "流程专员"},
-    )
-    assert response.status_code == 201
-    assert response.json()["role"] == "流程专员"
+    payload = {
+        "name": "新成员",
+        "username": "new_member",
+        "password": "Member#2026",
+        "email": "new@example.com",
+        "system_role": "viewer",
+    }
+    response = client.post("/api/v1/team", json=payload)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["name"] == "新成员"
+    assert body["username"] == "new_member"
+    assert body["system_role"] == "viewer"
 
+    # 同名或同账号重复 → 409
     duplicate = client.post(
         "/api/v1/team",
-        json={"name": "新成员", "email": "another@example.com", "role": "流程专员"},
+        json={**payload, "username": "another", "email": "another@example.com"},
     )
     assert duplicate.status_code == 409
 
+    # 初始密码不足 8 位 → 422
+    weak = client.post(
+        "/api/v1/team",
+        json={**payload, "name": "弱密码成员", "username": "weak_member", "password": "123"},
+    )
+    assert weak.status_code == 422
+
     team = client.get("/api/v1/team").json()
     assert any(member["name"] == "新成员" for member in team["members"])
+
+
+def test_company_center_agency_defaults(client: TestClient) -> None:
+    body = client.get("/api/v1/settings").json()
+    assert [item["name"] for item in body["dicts"]["company"]] == ["达利", "达峪", "誉依"]
+    assert [item["name"] for item in body["dicts"]["agency"]] == [
+        "知见", "九洲", "杭诚", "华进知识产权", "中科专利商标",
+    ]
+    centers = body["dicts"]["center"]
+    assert {item["name"]: item["parent_name"] for item in centers} == {
+        "AT": "达利", "GB": "达利", "KN": "达利",
+    }
+
+
+def test_center_requires_valid_parent(client: TestClient) -> None:
+    body = client.get("/api/v1/settings").json()
+    centers = body["dicts"]["center"]
+    centers[0]["parent_name"] = ""
+    invalid = client.put("/api/v1/settings/dict/center", json={"items": centers})
+    assert invalid.status_code == 409
+    assert "一级公司" in invalid.json()["detail"]
+
+    centers[0]["parent_name"] = "不存在的公司"
+    invalid = client.put("/api/v1/settings/dict/center", json={"items": centers})
+    assert invalid.status_code == 409
+
+    centers[0]["parent_name"] = "达利"
+    assert client.put("/api/v1/settings/dict/center", json={"items": centers}).status_code == 200
+
+
+def test_rename_company_syncs_children(client: TestClient) -> None:
+    body = client.get("/api/v1/settings").json()
+    companies = body["dicts"]["company"]
+    companies[0]["name"] = "达利集团"
+    assert client.put("/api/v1/settings/dict/company", json={"items": companies}).status_code == 200
+
+    centers = client.get("/api/v1/settings").json()["dicts"]["center"]
+    assert all(item["parent_name"] == "达利集团" for item in centers)
+
+
+def test_delete_company_with_children_rejected(client: TestClient) -> None:
+    body = client.get("/api/v1/settings").json()
+    companies = body["dicts"]["company"][1:]  # 删除「达利」
+    response = client.put("/api/v1/settings/dict/company", json={"items": companies})
+    assert response.status_code == 409
+    assert "二级公司" in response.json()["detail"]
+
+
+def test_asset_filter_options_follow_dict(client: TestClient) -> None:
+    body = client.get("/api/v1/settings").json()
+    companies = body["dicts"]["company"]
+    companies.append({"name": "新设分公司", "enabled": True})
+    assert client.put("/api/v1/settings/dict/company", json={"items": companies}).status_code == 200
+
+    agencies = client.get("/api/v1/settings").json()["dicts"]["agency"]
+    agencies.pop(0)
+    assert client.put("/api/v1/settings/dict/agency", json={"items": agencies}).status_code == 200
+
+    filters = client.get("/api/v1/assets").json()["filters"]
+    assert "新设分公司" in filters["companies"]
+    assert "知见" not in filters["agencies"]
+    assert filters["agencies"] == [
+        item["name"]
+        for item in client.get("/api/v1/settings").json()["dicts"]["agency"]
+        if item["enabled"]
+    ]
+
+
+def test_useful_links_defaults_and_update(client: TestClient) -> None:
+    groups = client.get("/api/v1/settings").json()["useful_links"]
+    assert [group["title"] for group in groups] == [
+        "官方办理与查询", "专利检索与分析", "海外专利检索", "企业与辅助工具",
+    ]
+    assert groups[0]["links"][0]["name"] == "国家知识产权局"
+
+    custom = [
+        {
+            "title": "我的工具",
+            "subtitle": "自定义分组",
+            "icon": "search",
+            "tone": "blue",
+            "links": [
+                {"name": "示例站点", "desc": "悬浮说明", "url": "https://example.com/ip"},
+                {"name": "内部系统", "desc": "", "url": "http://intranet.local"},
+            ],
+        }
+    ]
+    response = client.put("/api/v1/settings/useful-links", json={"groups": custom})
+    assert response.status_code == 200
+    stored = client.get("/api/v1/settings").json()["useful_links"]
+    assert len(stored) == 1
+    assert stored[0]["key"] == "group-1"
+    assert stored[0]["links"] == custom[0]["links"]
+
+
+def test_useful_links_validation(client: TestClient) -> None:
+    base = {
+        "title": "工具",
+        "links": [{"name": "站点", "url": "javascript:alert(1)"}],
+    }
+    response = client.put("/api/v1/settings/useful-links", json={"groups": [base]})
+    assert response.status_code == 409
+    assert "网址无效" in response.json()["detail"]
+
+    base["links"][0]["url"] = "https://example.com"
+    base["links"].append({"name": "站点", "url": "https://example.org"})
+    response = client.put("/api/v1/settings/useful-links", json={"groups": [base]})
+    assert response.status_code == 409
+    assert "重复" in response.json()["detail"]
+
+    # 全部删除：清空分组是合法操作
+    assert client.put("/api/v1/settings/useful-links", json={"groups": []}).status_code == 200
+    assert client.get("/api/v1/settings").json()["useful_links"] == []
+
+
+def test_useful_links_accepts_custom_hex_tone(client: TestClient) -> None:
+    """色盘「更多颜色」保存的 #rrggbb 配色需被接受并规范为小写。"""
+    group = {
+        "title": "更多颜色",
+        "tone": "#2C7488",
+        "links": [{"name": "示例", "url": "https://example.com"}],
+    }
+    response = client.put("/api/v1/settings/useful-links", json={"groups": [group]})
+    assert response.status_code == 200, response.text
+    stored = client.get("/api/v1/settings").json()["useful_links"]
+    assert stored[0]["tone"] == "#2c7488"
+
+    group["tone"] = "not-a-color"
+    response = client.put("/api/v1/settings/useful-links", json={"groups": [group]})
+    assert response.status_code == 409
+    assert "配色无效" in response.json()["detail"]

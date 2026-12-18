@@ -38,7 +38,7 @@ VERDICT_SKIP = "已跳过"
 SUBMITTABLE = (VERDICT_OK, VERDICT_CONFIRM)
 
 FALLBACK_STAGE = "撰写中"
-FALLBACK_STATUS = "待核实"
+FALLBACK_STATUS = "未提交"
 
 # 分表 -> (解析模式, 默认公司, 案件编号前缀)
 FIXED_SPECS: dict[str, tuple[str, str, str]] = {
@@ -120,9 +120,9 @@ def _apply_status(kind: str, row: pd.Series) -> tuple[str, str]:
     """按分表语义推导入库时的建议阶段与法律状态。"""
     grant_no = _field(row, "授权号", "专利号")
     if kind == "rejected":
-        return "已驳回", "被驳回"
+        return "已驳回", "驳回"
     if kind == "invalid":
-        return "已失效", "失效"
+        return "已失效", "未缴年费终止"
     if kind == "pledge":
         return "", ""
     if kind == "applying":
@@ -141,7 +141,7 @@ def _apply_status(kind: str, row: pd.Series) -> tuple[str, str]:
             stage = "撰写中"
         return stage, "已受理" if accepted_on else "申请中"
     # summary / generic
-    return ("已授权", "有效") if grant_no else ("待提交", "待核实")
+    return ("已授权", "授权") if grant_no else ("待提交", "未提交")
 
 
 def _parse_row(
@@ -160,7 +160,7 @@ def _parse_row(
     filed_on = _date(row, "受理日期", "受理时间", "申请日", "申请日期")
     granted_on = _date(row, "授权日期", "授权日")
     agency = _field(row, "专利事务所", "代理机构", "代理公司")
-    center = _field(row, "申请中心", "所属中心")
+    raw_center = _field(row, "申请中心", "所属中心")
     note = _field(row, "备注")
     fee_on, fee_verified = fee_deadline(row, columns)
 
@@ -186,6 +186,9 @@ def _parse_row(
         verdict = VERDICT_CONFIRM
         reasons.append("缺少申请/授权日期，请核对")
 
+    # 发明人统一规范为空格分隔，预览与落库口径一致（延迟导入避免循环依赖）
+    from app.services import ip_service as _ip_service
+
     duplicate = bool(name and name.strip() in existing_names) or bool(
         patent_no and patent_no.strip() in existing_by_no
     )
@@ -199,6 +202,13 @@ def _parse_row(
     if ip_type == "软件著作权" and verdict == VERDICT_OK:
         verdict = VERDICT_SKIP
         reasons.insert(0, "软著等非专利行不参与导入")
+
+    # 「研发线」不是申请中心，仅用于把 applying 表归到达峪；
+    # 与公司名称同值的中心属于误填，一律不写进 center，避免生成脏的二级公司。
+    center = (raw_center or "").strip()
+    asset_company = "达峪" if kind == "applying" and center == "研发线" else company
+    if center == "研发线" or center == asset_company:
+        center = ""
 
     return {
         "key": f"{sheet}::{excel_row}",
@@ -215,10 +225,11 @@ def _parse_row(
         "agency": agency,
         "fee_due": _iso(fee_on),
         "fee_verified": fee_verified,
-        "company": "达峪" if kind == "applying" and center == "研发线" else company,
+        "company": asset_company,
         "center": center,
         "first_inventor": _field(row, "第一发明人", "提供人", "发明人"),
-        "inventors": _field(row, "发明人"),
+        # 导入的发明人同样规范为空格分隔，预览与落库口径一致
+        "inventors": _ip_service.normalize_inventors(_field(row, "发明人")),
         "note": note,
         "pledge": kind == "pledge",
         "source_kind": kind,
@@ -326,6 +337,7 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
     """写入前端勾选的行，逐行返回结果明细（单件失败不影响其它行）。"""
     from app.services import ip_service as _ip_service
     from app.services import settings_service as _settings_service
+    from app.services import todo_service as _todo_service
 
     used = set(session.scalars(select(IpAsset.case_no)).all())
     existing_names, existing_by_no = _existing_index(session)
@@ -447,6 +459,14 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
                         existing_by_no.setdefault(patent_no.strip(), target)
                     session.add(
                         Activity(asset_id=target.id, title="Excel 导入", detail=f"来源：{sheet}")
+                    )
+                    _todo_service.sync_case_todos(
+                        session, target.id, "asset_created", operator="",
+                        context={"stage": target.stage, "to_stage": target.stage},
+                    )
+                    _todo_service.sync_case_todos(
+                        session, target.id, "stage_changed", operator="",
+                        context={"from_stage": "", "to_stage": target.stage, "transition_due": target.due_on},
                     )
                     if fee_on and _add_fee_deadline(
                         session, target, fee_on, bool(item.get("fee_verified", True))

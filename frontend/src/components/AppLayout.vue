@@ -1,8 +1,13 @@
 <template>
-  <div class="app-shell" :class="{ 'sidebar-hidden': sidebarHidden }">
+  <div class="app-shell" :class="{ 'sidebar-hidden': sidebarHidden, 'is-mac': isMac }">
     <aside class="sidebar">
       <div class="brand">
-        <router-link class="brand-link" to="/dashboard" title="返回概览" aria-label="返回概览">
+        <router-link
+          class="brand-link"
+          to="/dashboard"
+          title="返回概览"
+          aria-label="返回概览"
+        >
           <span class="brand-mark">
             <AppIcon name="leaf" :size="18" :stroke-width="1.8" />
           </span>
@@ -32,7 +37,12 @@
           <p class="promo-title">思路更清晰，<br />创新更有可依。</p>
           <p class="promo-text">让每一份创意，都沿着正确的方向前行。</p>
         </div>
-        <a class="help" href="https://cponline.cnipa.gov.cn/" target="_blank" rel="noreferrer">
+        <a
+          class="help"
+          href="https://cponline.cnipa.gov.cn/"
+          target="_blank"
+          rel="noreferrer"
+        >
           <AppIcon name="note" :size="16" />
           <span>帮助与资源</span>
         </a>
@@ -56,7 +66,10 @@
           </span>
         </button>
         <nav v-if="crumbs.length" class="crumb" aria-label="面包屑">
-          <template v-for="(item, index) in crumbs" :key="`${index}-${item.label}`">
+          <template
+            v-for="(item, index) in crumbs"
+            :key="`${index}-${item.label}`"
+          >
             <span v-if="index" class="crumb-sep" aria-hidden="true">/</span>
             <router-link
               v-if="item.to && index < crumbs.length - 1"
@@ -66,7 +79,12 @@
             >
               {{ item.label }}
             </router-link>
-            <span v-else class="crumb-current" :title="item.label" aria-current="page">
+            <span
+              v-else
+              class="crumb-current"
+              :title="item.label"
+              aria-current="page"
+            >
               {{ item.label }}
             </span>
           </template>
@@ -74,17 +92,21 @@
 
         <form class="search" @submit.prevent="submitSearch">
           <AppIcon name="search" :size="16" />
-          <input v-model="keyword" type="search" placeholder="搜索案件、文档…" />
+          <input
+            v-model="keyword"
+            type="search"
+            placeholder="搜索案件、文档…"
+          />
           <span class="search-kbd">⌘ K</span>
         </form>
 
         <div class="top-actions">
-          <button class="icon-btn" type="button" aria-label="通知">
-            <AppIcon name="bell" :size="18" />
-            <span v-if="weekDue" class="dot" />
-          </button>
           <div class="user-wrap">
-            <button class="user" type="button" @click="userMenuOpen = !userMenuOpen">
+            <button
+              class="user"
+              type="button"
+              @click="userMenuOpen = !userMenuOpen"
+            >
               <span class="avatar">{{ session.initials }}</span>
               <span class="user-meta">
                 <span class="user-name">{{ session.displayName }}</span>
@@ -96,10 +118,37 @@
               <div class="user-menu-head">
                 <strong>{{ session.displayName }}</strong>
                 <span>@{{ session.username }} · {{ session.roleLabel }}</span>
+                <span v-if="session.user.last_login_at" class="menu-login-line">
+                  最近登录：{{ formatDateTime(session.user.last_login_at) }}
+                </span>
+                <span v-if="session.user.dingtalk_bound" class="menu-login-line">
+                  钉钉：{{ session.user.dingtalk_nick || "已绑定" }}
+                </span>
               </div>
-              <button type="button" class="user-menu-item" @click="openPasswordDialog">
+              <button
+                type="button"
+                class="user-menu-item"
+                @click="openPasswordDialog"
+              >
                 <AppIcon name="note" :size="14" />
                 修改密码
+              </button>
+              <button
+                type="button"
+                class="user-menu-item"
+                @click="openSessionsDialog"
+              >
+                <AppIcon name="globe" :size="14" />
+                登录设备
+              </button>
+              <button
+                v-if="dingtalkEnabled"
+                type="button"
+                class="user-menu-item"
+                @click="toggleDingtalk"
+              >
+                <AppIcon name="link" :size="14" />
+                {{ session.user.dingtalk_bound ? "解绑钉钉账号" : "绑定钉钉账号" }}
               </button>
               <button type="button" class="user-menu-item" @click="logout">
                 <AppIcon name="back" :size="14" />
@@ -111,20 +160,46 @@
       </header>
 
       <main class="content">
+        <div v-if="session.loginNotice" class="login-notice" role="status">
+          <AppIcon name="info" :size="14" />
+          <span>
+            上次登录：{{ formatDateTime(session.loginNotice.at) }}
+            <template v-if="session.loginNotice.ip">
+              · IP {{ session.loginNotice.ip }}
+            </template>
+            ，如非本人操作请立即修改密码。
+          </span>
+          <button
+            class="notice-close"
+            type="button"
+            aria-label="关闭登录提示"
+            @click="session.dismissLoginNotice()"
+          >
+            <AppIcon name="close" :size="12" />
+          </button>
+        </div>
         <router-view />
       </main>
     </div>
 
-    <!-- 修改密码对话框 -->
+    <!-- 修改密码对话框（首次登录/密码被重置时为强制改密模式） -->
     <el-dialog
       v-model="pwdDialogVisible"
-      title="修改密码"
+      :title="pwdForced ? '首次登录请修改密码' : '修改密码'"
       width="420px"
       :close-on-click-modal="false"
+      :close-on-press-escape="!pwdForced"
+      :show-close="!pwdForced"
       append-to-body
       @closed="resetPwdForm"
     >
       <div class="pwd-form">
+        <div v-if="pwdForced" class="pwd-forced-tip">
+          <AppIcon name="info" :size="14" />
+          <span>
+            首次登录或密码已被管理员重置，请先设置新密码后再继续使用系统。
+          </span>
+        </div>
         <div class="pwd-field">
           <label>当前密码</label>
           <el-input
@@ -136,12 +211,17 @@
           />
         </div>
         <div class="pwd-field">
-          <label>新密码</label>
+          <div class="pwd-label-row">
+            <label>新密码</label>
+            <button class="pwd-gen-btn" type="button" @click="generatePassword">
+              随机生成
+            </button>
+          </div>
           <el-input
             v-model="pwdForm.next"
             type="password"
             show-password
-            placeholder="至少 8 位"
+            placeholder="至少 8 位，需同时包含字母和数字"
             maxlength="128"
           />
         </div>
@@ -154,12 +234,21 @@
             placeholder="再次输入新密码"
             maxlength="128"
           />
-          <p class="pwd-hint">修改成功后，其它已登录的会话将全部失效。</p>
+          <p class="pwd-hint">
+            新密码至少 8 位且需同时包含字母和数字；修改成功后，其它已登录的会话将全部失效。
+          </p>
         </div>
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <button class="btn btn-ghost" type="button" @click="pwdDialogVisible = false">取消</button>
+          <button
+            v-if="!pwdForced"
+            class="btn btn-ghost"
+            type="button"
+            @click="pwdDialogVisible = false"
+          >
+            取消
+          </button>
           <button
             class="btn btn-primary"
             type="button"
@@ -171,24 +260,103 @@
         </span>
       </template>
     </el-dialog>
+
+    <!-- 登录设备管理 -->
+    <el-dialog
+      v-model="sessionsDialogVisible"
+      title="登录设备"
+      width="580px"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <div class="sessions-panel">
+        <p class="sessions-tip">
+          以下为当前账号的登录设备；如发现陌生设备，请立即下线并修改密码。
+        </p>
+        <div v-if="sessionsLoading" class="sessions-empty">加载中…</div>
+        <div v-else-if="!sessions.length" class="sessions-empty">
+          暂无登录设备记录
+        </div>
+        <template v-else>
+          <div
+            v-for="item in sessions"
+            :key="item.id"
+            class="session-item"
+            :class="{ current: item.current, expired: !item.active }"
+          >
+            <div class="session-main">
+              <div class="session-title">
+                <span>{{ deviceLabel(item.user_agent) }}</span>
+                <span v-if="item.current" class="session-tag current-tag">当前设备</span>
+                <span v-else-if="!item.active" class="session-tag">已过期</span>
+              </div>
+              <div class="session-meta">
+                <span>登录：{{ formatDateTime(item.created_at) }}</span>
+                <span
+                  >IP：<span :class="{ 'empty-dash': !item.client_ip }">{{
+                    item.client_ip || "–"
+                  }}</span></span
+                >
+                <span v-if="item.expires_at">
+                  有效期至：{{ formatDateTime(item.expires_at) }}
+                </span>
+              </div>
+              <div v-if="item.user_agent" class="session-ua" :title="item.user_agent">
+                {{ item.user_agent }}
+              </div>
+            </div>
+            <button
+              v-if="!item.current && item.active"
+              class="session-offline"
+              type="button"
+              :disabled="sessionRevoking === item.id"
+              @click="revokeSession(item)"
+            >
+              {{ sessionRevoking === item.id ? "下线中…" : "下线" }}
+            </button>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <span class="dialog-footer">
+          <button
+            class="btn btn-ghost"
+            type="button"
+            @click="sessionsDialogVisible = false"
+          >
+            关闭
+          </button>
+        </span>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "./AppIcon.vue";
-import { api } from "@/api/client";
+import { api, authApi, todoApi, type AuthSessionItem } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
-import { breadcrumbOverride, clearBreadcrumb, type Crumb } from "@/utils/breadcrumb";
+import { breadcrumbTrail, type Crumb } from "@/utils/breadcrumb";
+import { formatDateTime } from "@/utils/format";
 
 const route = useRoute();
 const router = useRouter();
 const session = useSessionStore();
 const keyword = ref("");
 const weekDue = ref(0);
+const todoBadge = ref(0);
 const userMenuOpen = ref(false);
+const dingtalkEnabled = ref(false);
 
 async function logout() {
   await session.logout();
@@ -200,6 +368,7 @@ async function logout() {
 const pwdDialogVisible = ref(false);
 const pwdSaving = ref(false);
 const pwdForm = reactive({ old: "", next: "", confirm: "" });
+const pwdForced = computed(() => session.user.must_change_password);
 
 function openPasswordDialog() {
   userMenuOpen.value = false;
@@ -209,10 +378,135 @@ function openPasswordDialog() {
   pwdDialogVisible.value = true;
 }
 
+// 需要强制改密时（首次登录 / 被重置密码）自动弹出且不可关闭
+watch(
+  pwdForced,
+  (forced) => {
+    if (forced) openPasswordDialog();
+  },
+  { immediate: true },
+);
+
 function resetPwdForm() {
   pwdForm.old = "";
   pwdForm.next = "";
   pwdForm.confirm = "";
+}
+
+function generatePassword() {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%&*";
+  const pool = upper + lower + digits + symbols;
+  const randomIndex = (max: number) => {
+    const buffer = new Uint32Array(1);
+    crypto.getRandomValues(buffer);
+    return buffer[0] % max;
+  };
+  const chars = [
+    upper[randomIndex(upper.length)],
+    lower[randomIndex(lower.length)],
+    digits[randomIndex(digits.length)],
+    symbols[randomIndex(symbols.length)],
+  ];
+  for (let i = chars.length; i < 12; i += 1) {
+    chars.push(pool[randomIndex(pool.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  const generated = chars.join("");
+  pwdForm.next = generated;
+  pwdForm.confirm = generated;
+  ElMessage.success("已生成随机密码，请妥善保存");
+}
+
+// ---- 登录设备 ----
+const sessionsDialogVisible = ref(false);
+const sessionsLoading = ref(false);
+const sessionRevoking = ref<number | null>(null);
+const sessions = ref<AuthSessionItem[]>([]);
+
+async function loadSessions() {
+  sessionsLoading.value = true;
+  try {
+    sessions.value = (await authApi.sessions()).items;
+  } catch (exc) {
+    ElMessage.error(exc instanceof Error ? exc.message : "加载登录设备失败");
+  } finally {
+    sessionsLoading.value = false;
+  }
+}
+
+function openSessionsDialog() {
+  userMenuOpen.value = false;
+  sessionsDialogVisible.value = true;
+  loadSessions();
+}
+
+function deviceLabel(ua: string): string {
+  if (!ua) return "未知设备";
+  const browser =
+    /Edg\//.test(ua) ? "Edge"
+      : /Chrome\//.test(ua) ? "Chrome"
+      : /Firefox\//.test(ua) ? "Firefox"
+      : /Safari\//.test(ua) ? "Safari"
+      : /curl\//i.test(ua) ? "命令行客户端"
+      : "";
+  const os =
+    /Windows/.test(ua) ? "Windows"
+      : /Mac OS X|Macintosh/.test(ua) ? "macOS"
+      : /Android/.test(ua) ? "Android"
+      : /iPhone|iPad/.test(ua) ? "iOS"
+      : /Linux/.test(ua) ? "Linux"
+      : "";
+  const label = [browser, os].filter(Boolean).join(" · ");
+  return label || ua.slice(0, 42);
+}
+
+async function revokeSession(item: AuthSessionItem) {
+  sessionRevoking.value = item.id;
+  try {
+    await authApi.revokeSession(item.id);
+    ElMessage.success("该设备已下线");
+    await loadSessions();
+  } catch (exc) {
+    ElMessage.error(exc instanceof Error ? exc.message : "下线失败");
+  } finally {
+    sessionRevoking.value = null;
+  }
+}
+
+// ---- 钉钉绑定 ----
+async function toggleDingtalk() {
+  userMenuOpen.value = false;
+  if (session.user.dingtalk_bound) {
+    try {
+      await ElMessageBox.confirm(
+        "确认解绑当前钉钉账号？解绑后将无法使用钉钉扫码登录。",
+        "解绑钉钉账号",
+        { type: "warning", confirmButtonText: "确认解绑", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+    try {
+      await authApi.unbindDingtalk();
+      await session.refresh();
+      ElMessage.success("已解绑钉钉账号");
+    } catch (exc) {
+      ElMessage.error(exc instanceof Error ? exc.message : "解绑失败");
+    }
+    return;
+  }
+  try {
+    const res = await authApi.dingtalkBindUrl();
+    window.location.href = res.url;
+  } catch (exc) {
+    ElMessage.error(exc instanceof Error ? exc.message : "绑定时暂不可用");
+  }
 }
 
 async function submitPassword() {
@@ -222,6 +516,10 @@ async function submitPassword() {
   }
   if (pwdForm.next.length < 8) {
     ElMessage.warning("新密码长度至少 8 位");
+    return;
+  }
+  if (!/[A-Za-z]/.test(pwdForm.next) || !/\d/.test(pwdForm.next)) {
+    ElMessage.warning("新密码需同时包含字母和数字");
     return;
   }
   if (pwdForm.next === pwdForm.old) {
@@ -234,9 +532,15 @@ async function submitPassword() {
   }
   pwdSaving.value = true;
   try {
+    const wasForced = pwdForced.value;
     await api.changePassword(pwdForm.old, pwdForm.next);
+    session.markPasswordChanged();
     pwdDialogVisible.value = false;
-    ElMessage.success("密码已修改，请妥善保管新密码");
+    ElMessage.success(
+      wasForced
+        ? "密码已修改，现在可以继续使用系统"
+        : "密码已修改，请妥善保管新密码",
+    );
   } catch (exc) {
     ElMessage.error(exc instanceof Error ? exc.message : "修改失败");
   } finally {
@@ -263,7 +567,12 @@ function onGlobalKeydown(event: KeyboardEvent) {
   if (!(isMac ? event.metaKey : event.ctrlKey)) return;
   if (event.key.toLowerCase() !== "b") return;
   const target = event.target as HTMLElement | null;
-  if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+  if (
+    target &&
+    (target.isContentEditable ||
+      /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  )
+    return;
   event.preventDefault();
   toggleSidebar();
 }
@@ -285,14 +594,19 @@ const navItems = computed(() => [
   { path: "/dashboard", label: "概览", icon: "overview" },
   { path: "/assets", label: "专利案件", icon: "cases" },
   { path: "/workflow", label: "流程管理", icon: "workflow" },
-  { path: "/deadlines", label: "期限管理", icon: "calendar", badge: weekDue.value },
+  {
+    path: "/deadlines",
+    label: "期限管理",
+    icon: "calendar",
+    badge: weekDue.value,
+  },
   { path: "/assistant", label: "AI 小助手", icon: "sparkle" },
-  { path: "/reviews", label: "待办复核", icon: "review" },
+  { path: "/todos", label: "待办复核", icon: "review", badge: todoBadge.value },
+  ...(session.isAdmin || session.user.role === "auditor"
+    ? [{ path: "/team", label: "人员管理", icon: "team" }]
+    : []),
   ...(session.isAdmin
-    ? [
-        { path: "/team", label: "人员管理", icon: "team" },
-        { path: "/settings", label: "系统设置", icon: "settings" },
-      ]
+    ? [{ path: "/settings", label: "系统设置", icon: "settings" }]
     : []),
 ]);
 
@@ -301,24 +615,20 @@ function isActive(path: string) {
   return route.path.startsWith(path);
 }
 
-/** 面包屑路径：首段固定为「概览」，末段是当前页（不可点击） */
+/** 面包屑：直接展示用户实际点击走过的路径栈，末段是当前页（不可点击） */
 const crumbs = computed<Crumb[]>(() => {
-  const trail = breadcrumbOverride.value?.length
-    ? breadcrumbOverride.value
-    : [
-        ...((route.meta.trail as Crumb[] | undefined) ?? []),
-        { label: (route.meta.title as string | undefined) ?? "概览" },
-      ];
-  if (route.name === "dashboard") return trail;
-  return [{ label: "概览", to: "/dashboard" }, ...trail];
+  const items = breadcrumbTrail.value;
+  if (items.length) {
+    return items.map((entry) => ({ label: entry.label, to: entry.to }));
+  }
+  // 路由尚未记录（首帧兜底）：按静态路由信息还原
+  if (route.name === "dashboard") return [{ label: "概览" }];
+  return [
+    { label: "概览", to: "/dashboard" },
+    ...((route.meta.trail as Crumb[] | undefined) ?? []),
+    { label: (route.meta.title as string | undefined) ?? "概览" },
+  ];
 });
-
-// 换页时丢掉上一页的临时路径（如案件名）；同一页面内改 query 不清，
-// 否则详情页用 ?edit=1 自动进编辑态时会把案件名冲掉
-watch(
-  () => route.name,
-  () => clearBreadcrumb(),
-);
 
 function submitSearch() {
   const value = keyword.value.trim();
@@ -328,11 +638,35 @@ function submitSearch() {
 }
 
 onMounted(async () => {
+  // 钉钉绑定回跳提示并清理查询参数
+  if (route.query.dingtalk === "bound") {
+    ElMessage.success("钉钉账号已绑定，后续可使用钉钉扫码登录");
+  } else if (route.query.dingtalk === "bind_conflict") {
+    ElMessage.error("该钉钉账号已绑定其他成员，请先解绑后再试");
+  }
+  if (route.query.dingtalk) {
+    const nextQuery = { ...route.query };
+    delete nextQuery.dingtalk;
+    router.replace({ path: route.path, query: nextQuery });
+  }
+  try {
+    const providers = await authApi.providers();
+    dingtalkEnabled.value = Boolean(providers.dingtalk);
+  } catch {
+    dingtalkEnabled.value = false;
+  }
   try {
     const data = await api.overview();
-    weekDue.value = data.metrics.find((item) => item.key === "week_due")?.value ?? 0;
+    weekDue.value =
+      data.metrics.find((item) => item.key === "week_due")?.value ?? 0;
   } catch {
     weekDue.value = 0;
+  }
+  try {
+    const summary = await todoApi.summary();
+    todoBadge.value = (summary as Record<string, number>).priority ?? 0;
+  } catch {
+    todoBadge.value = 0;
   }
 });
 </script>
@@ -358,7 +692,9 @@ onMounted(async () => {
   background: var(--bg);
   overflow-x: hidden;
   overflow-y: auto;
-  transition: flex-basis 0.22s ease, padding 0.22s ease;
+  transition:
+    flex-basis 0.22s ease,
+    padding 0.22s ease;
 }
 
 .brand {
@@ -453,7 +789,9 @@ onMounted(async () => {
   border-radius: 10px;
   color: var(--ink-2);
   font-size: var(--fs-sm);
-  transition: background 0.16s ease, color 0.16s ease;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
 }
 
 .nav-item:hover {
@@ -509,6 +847,11 @@ onMounted(async () => {
   padding: 0 8px;
   color: var(--muted-strong);
   font-size: var(--fs-xs);
+  transition: color 0.16s ease;
+}
+
+.help:hover {
+  color: var(--primary);
 }
 
 .main {
@@ -527,6 +870,7 @@ onMounted(async () => {
   gap: 24px;
   height: 64px;
   padding: 0 30px;
+  border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
 
@@ -589,6 +933,14 @@ onMounted(async () => {
   border-radius: 10px;
   background: var(--surface);
   color: var(--muted-strong);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.search:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
 }
 
 .search input {
@@ -605,8 +957,13 @@ onMounted(async () => {
   padding: 2px 6px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  color: #a5a9a2;
+  color: var(--muted-strong);
   font-size: var(--fs-xs);
+}
+
+/* 非 macOS 不显示 ⌘ K 装饰提示，避免与侧栏 Ctrl B 快捷键不一致 */
+.app-shell:not(.is-mac) .search-kbd {
+  display: none;
 }
 
 .top-actions {
@@ -663,7 +1020,9 @@ onMounted(async () => {
   opacity: 0;
   transform: translateY(-2px);
   pointer-events: none;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
   z-index: 80;
 }
 
@@ -677,16 +1036,6 @@ onMounted(async () => {
   color: #a9aea6;
   font-family: inherit;
   font-size: var(--fs-xs);
-}
-
-.dot {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #c26b4f;
 }
 
 .user-wrap {
@@ -751,11 +1100,19 @@ onMounted(async () => {
   font-family: inherit;
   font-size: var(--fs-xs);
   text-align: left;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
 }
 
 .user-menu-item:hover {
   background: var(--surface-soft);
   color: var(--ink);
+}
+
+.user-menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .avatar {
@@ -873,6 +1230,22 @@ onMounted(async () => {
   flex-direction: column;
   gap: 14px;
 }
+.pwd-forced-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 11px;
+  border: 1px solid var(--beige-ink);
+  border-radius: 8px;
+  background: var(--beige);
+  color: var(--beige-ink-strong);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.pwd-forced-tip :deep(svg) {
+  flex: none;
+  margin-top: 1px;
+}
 .pwd-field label {
   display: block;
   margin-bottom: 6px;
@@ -885,5 +1258,165 @@ onMounted(async () => {
   color: var(--muted-strong);
   font-size: 12px;
   line-height: 1.5;
+}
+.pwd-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.pwd-label-row label {
+  margin-bottom: 0;
+}
+.pwd-gen-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.pwd-gen-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.menu-login-line {
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs) !important;
+  line-height: 1.4;
+}
+.login-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid #e2d6bd;
+  border-radius: 10px;
+  background: #fbf5e9;
+  color: var(--beige-ink-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+.login-notice :deep(svg) {
+  flex: none;
+  margin-top: 2px;
+}
+.login-notice > span {
+  flex: 1;
+  min-width: 0;
+}
+.notice-close {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  place-items: center;
+  opacity: 0.7;
+}
+.notice-close:hover {
+  background: rgba(138, 99, 47, 0.12);
+  opacity: 1;
+}
+.sessions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 400px;
+  overflow-y: auto;
+}
+.sessions-tip {
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.sessions-empty {
+  padding: 26px 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.session-item.current {
+  border-color: #cfe0d4;
+  background: #f3f8f3;
+}
+.session-item.expired {
+  opacity: 0.65;
+}
+.session-main {
+  min-width: 0;
+}
+.session-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.session-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--gray);
+  color: var(--gray-ink);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+}
+.session-tag.current-tag {
+  background: var(--green);
+  color: var(--primary);
+}
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 5px;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+}
+.session-ua {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-offline {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid #eed3ce;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--red-ink);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+}
+.session-offline:hover:not(:disabled) {
+  background: var(--red);
+}
+.session-offline:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 </style>

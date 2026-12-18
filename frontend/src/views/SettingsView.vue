@@ -3,8 +3,14 @@
     <section class="page-head">
       <div>
         <h1 class="page-title">系统设置</h1>
-        <p class="page-subtitle">统一管理字段字典、流程阶段与预警规则，修改即时生效。</p>
+        <p class="page-subtitle">
+          统一管理字段字典、流程阶段与预警规则。左侧目录可快速定位，修改即时生效。
+        </p>
       </div>
+      <span class="page-meta">
+        <AppIcon name="settings" :size="15" />
+        {{ tocItems.length }} 个配置项
+      </span>
     </section>
 
     <div v-if="loading" class="state-panel" role="status" aria-live="polite">正在加载…</div>
@@ -15,14 +21,47 @@
     <div v-else-if="!settings" class="state-panel" role="status">暂无设置数据</div>
 
     <template v-else>
+      <div class="settings-layout">
+        <!-- 目录导航 -->
+        <aside class="settings-toc" aria-label="设置目录">
+          <nav class="toc-nav">
+            <div
+              v-for="group in tocGroups"
+              :key="group.label"
+              class="toc-group"
+            >
+              <div class="toc-group-label">{{ group.label }}</div>
+              <a
+                v-for="item in group.items"
+                :key="item.id"
+                class="toc-link"
+                :class="{ active: activeSection === item.id }"
+                :href="`#${item.id}`"
+                @click.prevent="jumpTo(item.id)"
+              >
+                <AppIcon :name="item.icon" :size="15" />
+                <span>{{ item.title }}</span>
+              </a>
+            </div>
+          </nav>
+          <div class="toc-foot">共 {{ tocItems.length }} 个配置区块</div>
+        </aside>
+
+        <!-- 内容区 -->
+        <div class="settings-main">
       <!-- 字段字典：产权类别 / 法律状态 -->
-      <section class="card">
+      <section id="sec-dict" class="card setting-card">
         <div class="card-head">
-          <div>
-            <h2 class="card-title">字段字典</h2>
-            <p class="card-subtitle">
-              管理案件录入时可选择的字段取值；重命名会自动同步已有案件数据。
-            </p>
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="list" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">字段字典</h2>
+              <p class="card-subtitle">
+                管理案件录入时可选择的字段取值；重命名会自动同步已有案件数据。
+              </p>
+            </div>
           </div>
           <span class="tag tag-beige">{{ dictRows.length }} 项</span>
         </div>
@@ -45,12 +84,117 @@
         <div class="row-toolbar">
           <button class="btn btn-soft btn-small" type="button" @click="addDictRow">
             <AppIcon name="plus" :size="13" />
-            新增选项
+            {{ addButtonLabel }}
           </button>
-          <span class="row-note">停用或删除仍被案件引用的选项时会被系统拒绝，请先迁移案件。</span>
+          <span class="row-note">{{ dictNote }}</span>
         </div>
 
-        <ul class="opt-list">
+        <!-- 全部公司：一级公司 + 二级公司（申请中心） -->
+        <template v-if="dictTab === 'company'">
+          <ul class="company-list">
+            <li v-for="(company, index) in companyRows" :key="company.key" class="company-group">
+              <div class="opt-row company-row">
+                <span class="opt-index">{{ index + 1 }}</span>
+                <el-input
+                  v-model="company.name"
+                  size="small"
+                  class="opt-name"
+                  placeholder="一级公司名称"
+                  maxlength="64"
+                  @focus="rememberCompanyName(company)"
+                  @change="onCompanyRenamed(company)"
+                />
+                <span class="opt-usage child-count">{{ childrenOf(company).length }} 个二级公司</span>
+                <span class="opt-usage" :class="{ used: company.usage_count > 0 }">
+                  {{ company.usage_count > 0 ? `${company.usage_count} 件在用` : "未被使用" }}
+                </span>
+                <el-switch v-model="company.enabled" size="small" />
+                <button class="btn btn-ghost btn-tiny" type="button" @click="addCenter(company)">
+                  <AppIcon name="plus" :size="12" />
+                  二级公司
+                </button>
+                <button
+                  class="icon-action"
+                  type="button"
+                  :disabled="company.usage_count > 0 || childrenOf(company).length > 0"
+                  :title="
+                    company.usage_count > 0
+                      ? '仍被案件引用，无法删除'
+                      : childrenOf(company).length > 0
+                        ? '请先删除其二级公司'
+                        : '删除公司'
+                  "
+                  @click="removeCompany(index)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </div>
+              <ul v-if="childrenOf(company).length" class="center-list">
+                <li v-for="child in childrenOf(company)" :key="child.key" class="opt-row center-row">
+                  <span class="opt-index child-index">└</span>
+                  <el-input
+                    v-model="child.name"
+                    size="small"
+                    class="opt-name"
+                    placeholder="二级公司名称，如 AT"
+                    maxlength="64"
+                  />
+                  <span class="opt-usage" :class="{ used: child.usage_count > 0 }">
+                    {{ child.usage_count > 0 ? `${child.usage_count} 件在用` : "未被使用" }}
+                  </span>
+                  <el-switch v-model="child.enabled" size="small" />
+                  <button
+                    class="icon-action"
+                    type="button"
+                    :disabled="child.usage_count > 0"
+                    :title="child.usage_count > 0 ? '仍被案件引用，无法删除' : '删除二级公司'"
+                    @click="removeCenter(child)"
+                  >
+                    <AppIcon name="trash" :size="14" />
+                  </button>
+                </li>
+              </ul>
+              <div v-else class="center-empty">暂无二级公司，点击「二级公司」添加。</div>
+            </li>
+            <li v-if="!companyRows.length" class="opt-empty">暂无公司，点击「新增公司」添加。</li>
+          </ul>
+
+          <div v-if="orphanCenters.length" class="orphan-block">
+            <div class="orphan-title">未归属的二级公司（导入产生，请选择所属一级公司）</div>
+            <div v-for="child in orphanCenters" :key="child.key" class="opt-row center-row">
+              <el-input v-model="child.name" size="small" class="opt-name" maxlength="64" />
+              <el-select
+                v-model="child.parent_name"
+                size="small"
+                class="orphan-select"
+                placeholder="选择一级公司"
+              >
+                <el-option
+                  v-for="company in companyRows"
+                  :key="company.key"
+                  :label="company.name"
+                  :value="company.name"
+                />
+              </el-select>
+              <span class="opt-usage" :class="{ used: child.usage_count > 0 }">
+                {{ child.usage_count > 0 ? `${child.usage_count} 件在用` : "未被使用" }}
+              </span>
+              <el-switch v-model="child.enabled" size="small" />
+              <button
+                class="icon-action"
+                type="button"
+                :disabled="child.usage_count > 0"
+                :title="child.usage_count > 0 ? '仍被案件引用，无法删除' : '删除二级公司'"
+                @click="removeCenter(child)"
+              >
+                <AppIcon name="trash" :size="14" />
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <!-- 产权类别 / 法律状态 / 代理公司：平铺列表 -->
+        <ul v-else class="opt-list">
           <li v-for="(row, index) in dictRows" :key="row.key" class="opt-row">
             <span class="opt-index">{{ index + 1 }}</span>
             <el-color-picker
@@ -80,7 +224,7 @@
               <AppIcon name="trash" :size="14" />
             </button>
           </li>
-          <li v-if="!dictRows.length" class="opt-empty">暂无选项，点击「新增选项」添加。</li>
+          <li v-if="!dictRows.length" class="opt-empty">暂无选项，点击「{{ addButtonLabel }}」添加。</li>
         </ul>
 
         <div class="card-actions">
@@ -99,13 +243,18 @@
       </section>
 
       <!-- 流程阶段 -->
-      <section class="card">
+      <section id="sec-stage" class="card setting-card">
         <div class="card-head">
-          <div>
-            <h2 class="card-title">工作流程阶段</h2>
-            <p class="card-subtitle">
-              定义专利从撰写到授权的生命周期阶段与顺序，驱动流程看板与概览漏斗。
-            </p>
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="route" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">工作流程阶段</h2>
+              <p class="card-subtitle">
+                定义案件从撰写到授权的内部流程阶段与顺序，驱动流程看板与概览漏斗；法律状态为独立字段，可单独维护。
+              </p>
+            </div>
           </div>
           <span class="tag tag-beige">{{ stageRows.length }} 个阶段</span>
         </div>
@@ -131,7 +280,7 @@
                 title="上移"
                 @click="moveStage(index, -1)"
               >
-                <AppIcon name="chevron-down" :size="13" class="flip" />
+                <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" class="flip" />
               </button>
               <button
                 class="icon-action"
@@ -140,7 +289,7 @@
                 title="下移"
                 @click="moveStage(index, 1)"
               >
-                <AppIcon name="chevron-down" :size="13" />
+                <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" />
               </button>
             </div>
             <el-input
@@ -197,68 +346,132 @@
             还原
           </button>
         </div>
+
+      </section>
+
+      <!-- 流转规则（从流程阶段中拆出，独立保存区） -->
+      <section id="sec-policy" class="card setting-card">
+        <div class="card-head">
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="settings" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">流转规则</h2>
+              <p class="card-subtitle">
+                控制案件在流程阶段之间的流转行为，与阶段顺序相互独立。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="rule-bar rule-bar-standalone">
+          <label class="rule-item">
+            <span class="rule-text">
+              <strong>允许阶段回退</strong>
+              <em>关闭后不能退回上一阶段</em>
+            </span>
+            <el-switch v-model="policyForm.allow_back" size="small" />
+          </label>
+          <label class="rule-item">
+            <span class="rule-text">
+              <strong>变更必须填写说明</strong>
+              <em>每次流转都要填写说明</em>
+            </span>
+            <el-switch v-model="policyForm.require_note" size="small" />
+          </label>
+        </div>
+
+        <div class="card-actions">
+          <button
+            class="btn btn-primary btn-small"
+            type="button"
+            :disabled="policySaving || !policyDirty"
+            @click="savePolicy"
+          >
+            {{ policySaving ? "保存中…" : "保存流转规则" }}
+          </button>
+          <button
+            class="btn btn-ghost btn-small"
+            type="button"
+            :disabled="policySaving"
+            @click="resetPolicy"
+          >
+            还原
+          </button>
+        </div>
       </section>
 
       <!-- 流程模板管理 -->
-      <section class="card">
+      <section id="sec-template" class="card setting-card">
         <div class="card-head">
-          <div>
-            <h2 class="card-title">流程模板</h2>
-            <p class="card-subtitle">
-              命名的阶段序列，可指定给专利生命周期；新建案件时选择模板，详情页将按模板展示流程。
-            </p>
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="grid" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">流程模板</h2>
+              <p class="card-subtitle">
+                命名的阶段序列，可指定给专利生命周期；新建案件时选择模板，详情页将按模板展示流程。
+              </p>
+            </div>
           </div>
-          <button class="btn btn-soft btn-small" type="button" @click="openTemplateDialog()">
-            <AppIcon name="plus" :size="13" />
-            新建模板
-          </button>
+          <div class="tpl-head-side">
+            <span class="tag tag-beige">{{ templates.length + 1 }} 套</span>
+            <button class="btn btn-soft btn-small" type="button" @click="openTemplateDialog()">
+              <AppIcon name="plus" :size="13" />
+              新建模板
+            </button>
+          </div>
         </div>
 
         <ul class="tpl-list">
-          <li class="tpl-row tpl-row-default">
-            <div class="tpl-main">
-              <div class="tpl-name">
-                系统默认流程
+          <li class="tpl-default">
+            <div class="tpl-default-main">
+              <div class="tpl-default-title">
+                <span class="tpl-default-pin">
+                  <AppIcon name="lock" :size="12" />
+                </span>
+                <span class="tpl-name">系统默认流程</span>
                 <span class="opt-usage">系统内置</span>
               </div>
-              <div class="tpl-desc">未选择流程模板的案件按此阶段序列流转，不可编辑或删除。</div>
-              <div class="tpl-stages">
-                <span v-for="(stage, index) in systemStages" :key="stage" class="tpl-stage">
-                  <template v-if="index">{{ index }} → </template>
-                  {{ stage }}
-                </span>
-              </div>
+              <p class="tpl-desc">未选择流程模板的案件按此阶段序列流转，不可编辑或删除。</p>
+            </div>
+            <div class="tpl-chips">
+              <span v-for="stage in systemStages" :key="stage" class="tpl-chip">{{ stage }}</span>
             </div>
           </li>
-          <li v-for="tpl in templates" :key="tpl.id" class="tpl-row">
-            <div class="tpl-main">
+          <li v-for="tpl in templates" :key="tpl.id" class="tpl-card">
+            <div class="tpl-card-head">
               <div class="tpl-name">
                 {{ tpl.name }}
                 <span class="opt-usage" :class="{ used: tpl.usage_count > 0 }">
                   {{ tpl.usage_count > 0 ? `${tpl.usage_count} 件在用` : "未被使用" }}
                 </span>
               </div>
-              <div v-if="tpl.description" class="tpl-desc">{{ tpl.description }}</div>
-              <div class="tpl-stages">
-                <span v-for="(stage, index) in tpl.stages" :key="stage" class="tpl-stage">
-                  <template v-if="index">{{ index }} → </template>
-                  {{ stage }}
-                </span>
+              <div class="tpl-actions">
+                <button class="btn btn-ghost btn-small" type="button" @click="openTemplateDialog(tpl)">
+                  编辑
+                </button>
+                <button
+                  class="btn btn-danger-ghost btn-small"
+                  type="button"
+                  :disabled="tpl.usage_count > 0"
+                  :title="tpl.usage_count > 0 ? '仍被案件使用，无法删除' : '删除模板'"
+                  @click="removeTemplate(tpl)"
+                >
+                  删除
+                </button>
               </div>
             </div>
-            <div class="tpl-actions">
-              <button class="btn btn-ghost btn-small" type="button" @click="openTemplateDialog(tpl)">
-                编辑
-              </button>
-              <button
-                class="btn btn-danger-ghost btn-small"
-                type="button"
-                :disabled="tpl.usage_count > 0"
-                :title="tpl.usage_count > 0 ? '仍被案件使用，无法删除' : '删除模板'"
-                @click="removeTemplate(tpl)"
-              >
-                删除
-              </button>
+            <div class="tpl-card-body">
+              <div v-if="tpl.description" class="tpl-desc">{{ tpl.description }}</div>
+              <ol class="tpl-steps">
+                <li v-for="(stage, index) in tpl.stages" :key="stage" class="tpl-step">
+                  <span class="tpl-step-dot">{{ index + 1 }}</span>
+                  <span class="tpl-step-name">{{ stage }}</span>
+                </li>
+              </ol>
             </div>
           </li>
           <li v-if="!templates.length" class="opt-empty">暂无模板，点击「新建模板」创建。</li>
@@ -266,13 +479,18 @@
       </section>
 
       <!-- 年费预警规则 -->
-      <section class="card fee-card">
+      <section id="sec-fee" class="card setting-card fee-card">
         <div class="card-head">
-          <div>
-            <h2 class="card-title">年费预警规则</h2>
-            <p class="card-subtitle">
-              控制概览与期限页的年费提醒口径：提前天数、紧急阈值与逾期项处理。
-            </p>
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="clock" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">年费预警规则</h2>
+              <p class="card-subtitle">
+                控制概览与期限页的年费提醒口径：提前天数、紧急阈值与逾期项处理。
+              </p>
+            </div>
           </div>
           <el-switch v-model="feeForm.enabled" size="small" />
         </div>
@@ -320,117 +538,17 @@
         </div>
       </section>
 
-      <!-- 工作流与权限 -->
-      <section class="card policy-card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">工作流与权限</h2>
-            <p class="card-subtitle">
-              指定可变更案件阶段与法律状态的专利管理员，配置流转规则与归档状态映射；后端会强校验权限。
-            </p>
-          </div>
-          <span class="tag tag-beige">{{ policyForm.admins.length || "不限制" }}</span>
-        </div>
-
-        <div class="policy-grid">
-          <div class="policy-field">
-            <span class="policy-label">专利管理员名单</span>
-            <div class="policy-readonly">
-              <span v-if="policyForm.admins.length" class="readonly-tags">
-                <span v-for="name in policyForm.admins" :key="name" class="readonly-tag">{{ name }}</span>
-              </span>
-              <span v-else class="muted">未设置（不限制）</span>
-              <router-link class="btn btn-ghost btn-tiny" to="/team">
-                前往人员管理
-                <AppIcon name="arrow-right" :size="12" />
-              </router-link>
-            </div>
-            <span class="policy-desc">
-              由成员的系统角色自动推导，请到「人员管理」页调整。当前操作员会跟随登录用户同步，无需单独设置。
-            </span>
-          </div>
-        </div>
-
-        <div class="policy-switches">
-          <label class="policy-switch">
-            <span>
-              <strong>允许阶段回退</strong>
-              <em>关闭后管理员不能把案件退回上一阶段</em>
-            </span>
-            <el-switch v-model="policyForm.allow_back" size="small" />
-          </label>
-          <label class="policy-switch">
-            <span>
-              <strong>变更必须填写说明</strong>
-              <em>开启后每次状态流转都要求填写变更说明</em>
-            </span>
-            <el-switch v-model="policyForm.require_note" size="small" />
-          </label>
-          <label class="policy-switch">
-            <span>
-              <strong>变更必须填写说明</strong>
-              <em>开启后每次状态流转都要求填写变更说明</em>
-            </span>
-            <el-switch v-model="policyForm.require_note" size="small" />
-          </label>
-        </div>
-
-        <div class="policy-map">
-          <h3 class="policy-map-title">流程阶段 → 法律状态映射</h3>
-          <p class="policy-map-desc">
-            法律状态不再手动指定，统一由案件所处的流程阶段自动推导。调整映射后点击「按映射校准全部案件」即可回填存量数据。
-          </p>
-          <div class="policy-map-grid">
-            <div v-for="stage in policyStages" :key="stage" class="policy-map-row">
-              <span class="policy-map-stage">{{ stage }}</span>
-              <AppIcon name="arrow-right" :size="13" class="policy-map-arrow" />
-              <el-select
-                v-model="policyForm.stage_status_map[stage]"
-                placeholder="未配置（保持原状态）"
-                size="small"
-                clearable
-              >
-                <el-option
-                  v-for="status in legalStatusOptions"
-                  :key="status"
-                  :label="status"
-                  :value="status"
-                />
-              </el-select>
-            </div>
-          </div>
-        </div>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-primary btn-small"
-            type="button"
-            :disabled="policySaving || !policyDirty"
-            @click="savePolicy"
-          >
-            {{ policySaving ? "保存中…" : "保存工作流规则" }}
-          </button>
-          <button
-            class="btn btn-ghost btn-small"
-            type="button"
-            :disabled="policySaving"
-            @click="resetPolicy"
-          >
-            还原
-          </button>
-          <button
-            class="btn btn-soft btn-small"
-            type="button"
-            :disabled="policySyncing"
-            @click="syncLegalStatus"
-          >
-            {{ policySyncing ? "校准中…" : "按映射校准全部案件" }}
-          </button>
-        </div>
-      </section>
+      <!-- 待办规则：案件驱动待办的自动生成规则 -->
+      <TodoRulesPanel id="sec-todo" />
 
       <!-- 消息通知：企业微信 / 钉钉群机器人 -->
-      <NotifySettingsPanel />
+      <NotifySettingsPanel id="sec-notify" />
+
+      <!-- 常用工具与网站：概览页快捷入口 -->
+      <UsefulLinksPanel id="sec-links" />
+
+        </div>
+      </div>
     </template>
 
     <!-- 流程模板编辑对话框 -->
@@ -547,11 +665,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import AppIcon from "@/components/AppIcon.vue";
 import NotifySettingsPanel from "@/components/NotifySettingsPanel.vue";
+import UsefulLinksPanel from "@/components/UsefulLinksPanel.vue";
+import TodoRulesPanel from "@/components/todos/TodoRulesPanel.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import type {
@@ -571,6 +691,8 @@ interface EditableRow {
   name: string;
   color: string;
   hint: string;
+  /** 二级公司所属一级公司名称 */
+  parent_name: string;
   enabled: boolean;
   usage_count: number;
 }
@@ -580,12 +702,82 @@ const settings = ref<SystemSettings | null>(null);
 const loading = ref(true);
 const error = ref(false);
 
+// ---------------------------------------------------------------------------
+// 目录导航：分组锚点 + 平滑跳转 + 滚动高亮
+// ---------------------------------------------------------------------------
+interface TocItem {
+  id: string;
+  title: string;
+  icon: string;
+}
+interface TocGroup {
+  label: string;
+  items: TocItem[];
+}
+
+const tocGroups: TocGroup[] = [
+  {
+    label: "基础数据",
+    items: [
+      { id: "sec-dict", title: "字段字典", icon: "list" },
+      { id: "sec-stage", title: "工作流程阶段", icon: "route" },
+      { id: "sec-policy", title: "流转规则", icon: "settings" },
+      { id: "sec-template", title: "流程模板", icon: "grid" },
+    ],
+  },
+  {
+    label: "规则与预警",
+    items: [
+      { id: "sec-fee", title: "年费预警规则", icon: "clock" },
+      { id: "sec-todo", title: "待办规则", icon: "checkbox" },
+    ],
+  },
+  {
+    label: "通知与工具",
+    items: [
+      { id: "sec-notify", title: "群机器人提醒", icon: "bell" },
+      { id: "sec-push", title: "待推送内容", icon: "doc" },
+      { id: "sec-log", title: "投递日志", icon: "list" },
+      { id: "sec-links", title: "常用工具与网站", icon: "star" },
+    ],
+  },
+];
+const tocItems: TocItem[] = tocGroups.flatMap((group) => group.items);
+const activeSection = ref<string>(tocItems[0]?.id ?? "");
+
+function jumpTo(id: string) {
+  activeSection.value = id;
+  const el = document.getElementById(id);
+  if (!el) return;
+  const top = el.getBoundingClientRect().top + window.scrollY - 88;
+  window.scrollTo({ top, behavior: "smooth" });
+  history.replaceState(null, "", `#${id}`);
+}
+
+let lastScrollCheck = 0;
+function onSettingsScroll() {
+  const now = Date.now();
+  if (now - lastScrollCheck < 80) return;
+  lastScrollCheck = now;
+  let current = tocItems[0]?.id ?? "";
+  for (const item of tocItems) {
+    const el = document.getElementById(item.id);
+    if (el && el.getBoundingClientRect().top <= 140) current = item.id;
+  }
+  activeSection.value = current;
+}
+
 const dictTabs = [
   { key: "ip_type" as DictGroup, label: "产权类别" },
   { key: "legal_status" as DictGroup, label: "法律状态" },
+  { key: "company" as DictGroup, label: "全部公司" },
+  { key: "agency" as DictGroup, label: "代理公司" },
 ];
 const dictTab = ref<DictGroup>("ip_type");
 const dictRows = ref<EditableRow[]>([]);
+// 公司分组是一级 / 二级结构：company 存一级，center 存二级并通过 parent_name 归属
+const companyRows = ref<EditableRow[]>([]);
+const centerRows = ref<EditableRow[]>([]);
 const dictSaving = ref(false);
 
 const stageRows = ref<EditableRow[]>([]);
@@ -600,10 +792,8 @@ const feeForm = reactive({
 });
 const feeSaving = ref(false);
 
-// 工作流与权限
-const teamNames = ref<string[]>([]);
+// 流转规则（管理员名单由后端按成员角色自动维护，前端不再展示；阶段→建议状态映射保留后端原值透传）
 const policySaving = ref(false);
-const policySyncing = ref(false);
 const policyForm = reactive({
   admins: [] as string[],
   allow_back: true,
@@ -611,16 +801,6 @@ const policyForm = reactive({
   stage_status_map: {} as Record<string, string>,
 });
 
-/** 映射配置覆盖全部阶段（含归档阶段） */
-const policyStages = computed(() =>
-  (settings.value?.dicts.stage ?? []).map((item) => item.name),
-);
-
-const legalStatusOptions = computed(() =>
-  (settings.value?.dicts.legal_status ?? [])
-    .filter((item) => item.enabled)
-    .map((item) => item.name),
-);
 function policySnapshot(): WorkflowPolicy {
   const policy = settings.value?.workflow_policy;
   return {
@@ -636,17 +816,11 @@ function policyComparable(value: WorkflowPolicy) {
     admins: [...value.admins].map((item) => item.trim()).filter(Boolean).sort(),
     allow_back: value.allow_back,
     require_note: value.require_note,
-    map: policyStages.value.map((stage) => value.stage_status_map[stage] || ""),
   });
 }
 
 const policyDirty = computed(
-  () =>
-    policyComparable({
-      ...policyForm,
-      admins: [...policyForm.admins],
-      stage_status_map: { ...policyForm.stage_status_map },
-    }) !== policyComparable(policySnapshot()),
+  () => policyComparable(policyForm) !== policyComparable(policySnapshot()),
 );
 
 function resetPolicy() {
@@ -657,54 +831,25 @@ function resetPolicy() {
   policyForm.stage_status_map = { ...snapshot.stage_status_map };
 }
 
-async function loadTeamNames() {
-  try {
-    const team = await api.team();
-    teamNames.value = team.members.map((member) => member.name).filter(Boolean);
-  } catch {
-    teamNames.value = [];
-  }
-}
-
 async function savePolicy() {
   const admins = [...new Set(policyForm.admins.map((item) => item.trim()).filter(Boolean))];
-  const statusMap: Record<string, string> = {};
-  for (const stage of policyStages.value) {
-    const value = (policyForm.stage_status_map[stage] || "").trim();
-    if (value) statusMap[stage] = value;
-  }
   policySaving.value = true;
   try {
     const saved = await api.updateWorkflowPolicy({
       admins,
       allow_back: policyForm.allow_back,
       require_note: policyForm.require_note,
-      stage_status_map: statusMap,
+      // 映射已不再在设置页配置，原值透传，避免清空后端已有的建议状态映射
+      stage_status_map: { ...(settings.value?.workflow_policy?.stage_status_map ?? {}) },
     });
     if (settings.value) settings.value.workflow_policy = saved;
     resetPolicy();
     await settingsStore.load(true);
-    ElMessage.success("工作流与权限规则已保存");
+    ElMessage.success("流转规则已保存");
   } catch (exc) {
     ElMessage.error(exc instanceof Error ? exc.message : "保存失败");
   } finally {
     policySaving.value = false;
-  }
-}
-
-/** 按当前「阶段 → 法律状态」映射回填全部案件 */
-async function syncLegalStatus() {
-  policySyncing.value = true;
-  try {
-    const result = await api.syncLegalStatus();
-    const extra = result.unmapped_stages.length
-      ? `；未配置映射的阶段：${result.unmapped_stages.join("、")}`
-      : "";
-    ElMessage.success(`已按阶段校准 ${result.updated} 件案件的法律状态${extra}`);
-  } catch (exc) {
-    ElMessage.error(exc instanceof Error ? exc.message : "校准失败");
-  } finally {
-    policySyncing.value = false;
   }
 }
 
@@ -738,6 +883,7 @@ function toEditable(item: DictOption): EditableRow {
     name: item.name,
     color: item.color || "",
     hint: item.hint || "",
+    parent_name: item.parent_name || "",
     enabled: item.enabled,
     usage_count: item.usage_count,
   };
@@ -757,13 +903,54 @@ function sameRows(a: EditableRow[], b: EditableRow[]): boolean {
       row.name === other.name &&
       row.color === other.color &&
       row.hint === other.hint &&
+      row.parent_name === other.parent_name &&
       row.enabled === other.enabled
     );
   });
 }
 
 const dictSnapshot = computed(() => snapshot(dictTab.value));
-const dictDirty = computed(() => !sameRows(dictRows.value, dictSnapshot.value));
+const dictDirty = computed(() => {
+  if (dictTab.value === "company") {
+    return (
+      !sameRows(companyRows.value, snapshot("company")) ||
+      !sameRows(centerRows.value, snapshot("center"))
+    );
+  }
+  return !sameRows(dictRows.value, dictSnapshot.value);
+});
+
+const addButtonLabel = computed(() => {
+  if (dictTab.value === "company") return "新增公司";
+  if (dictTab.value === "agency") return "新增代理公司";
+  return "新增选项";
+});
+const dictNote = computed(() => {
+  if (dictTab.value === "company") {
+    return "一级公司下可挂多个二级公司（申请中心）；重命名公司会自动同步到二级公司与已有案件。";
+  }
+  if (dictTab.value === "agency") {
+    return "管理案件录入与筛选可选择的代理机构；停用或删除仍被案件引用的代理公司会被拒绝。";
+  }
+  return "停用或删除仍被案件引用的选项时会被系统拒绝，请先迁移案件。";
+});
+
+/** 二级公司按所属一级公司归类；未匹配到一级公司的单独归到 orphan 组 */
+const childrenByKey = computed(() => {
+  const map = new Map<string, EditableRow[]>();
+  for (const child of centerRows.value) {
+    const parent = companyRows.value.find((item) => item.name === child.parent_name);
+    const key = parent?.key ?? "__orphan__";
+    const list = map.get(key) ?? [];
+    list.push(child);
+    map.set(key, list);
+  }
+  return map;
+});
+function childrenOf(company: EditableRow): EditableRow[] {
+  return childrenByKey.value.get(company.key) ?? [];
+}
+const orphanCenters = computed(() => childrenByKey.value.get("__orphan__") ?? []);
 
 const stageSnapshot = computed(() => snapshot("stage"));
 const stageDirty = computed(() => !sameRows(stageRows.value, stageSnapshot.value));
@@ -796,7 +983,12 @@ function switchDictTab(group: DictGroup) {
 }
 
 function resetDict() {
-  dictRows.value = snapshot(dictTab.value);
+  if (dictTab.value === "company") {
+    companyRows.value = snapshot("company");
+    centerRows.value = snapshot("center");
+  } else {
+    dictRows.value = snapshot(dictTab.value);
+  }
 }
 
 function resetStages() {
@@ -813,16 +1005,68 @@ function resetFee() {
 }
 
 function addDictRow() {
+  if (dictTab.value === "company") {
+    rowSeq += 1;
+    companyRows.value.push({
+      key: `row-${rowSeq}`,
+      id: null,
+      name: "",
+      color: "",
+      hint: "",
+      parent_name: "",
+      enabled: true,
+      usage_count: 0,
+    });
+    return;
+  }
   rowSeq += 1;
   dictRows.value.push({
     key: `row-${rowSeq}`,
     id: null,
     name: "",
-    color: FALLBACK_COLOR,
+    color: dictTab.value === "ip_type" ? FALLBACK_COLOR : "",
     hint: "",
+    parent_name: "",
     enabled: true,
     usage_count: 0,
   });
+}
+
+function addCenter(company: EditableRow) {
+  rowSeq += 1;
+  centerRows.value.push({
+    key: `row-${rowSeq}`,
+    id: null,
+    name: "",
+    color: "",
+    hint: "",
+    parent_name: company.name,
+    enabled: true,
+    usage_count: 0,
+  });
+}
+
+function removeCompany(index: number) {
+  companyRows.value.splice(index, 1);
+}
+
+function removeCenter(child: EditableRow) {
+  const index = centerRows.value.findIndex((item) => item.key === child.key);
+  if (index >= 0) centerRows.value.splice(index, 1);
+}
+
+/** el-input 聚焦时记下旧名称，改名提交后同步子公司的 parent_name */
+const companyNameBeforeEdit = new Map<string, string>();
+function rememberCompanyName(company: EditableRow) {
+  companyNameBeforeEdit.set(company.key, company.name);
+}
+function onCompanyRenamed(company: EditableRow) {
+  const before = companyNameBeforeEdit.get(company.key);
+  companyNameBeforeEdit.delete(company.key);
+  if (!before || before === company.name) return;
+  for (const child of centerRows.value) {
+    if (child.parent_name === before) child.parent_name = company.name;
+  }
 }
 
 function addStageRow() {
@@ -833,6 +1077,7 @@ function addStageRow() {
     name: "",
     color: "",
     hint: "",
+    parent_name: "",
     enabled: true,
     usage_count: 0,
   });
@@ -863,6 +1108,7 @@ function payloadOf(rows: EditableRow[]) {
     name: row.name.trim(),
     color: row.color || "",
     hint: row.hint.trim(),
+    parent_name: row.parent_name || "",
     enabled: row.enabled,
   }));
 }
@@ -875,22 +1121,49 @@ function validateRows(rows: EditableRow[]): string {
 }
 
 async function saveDict() {
-  const message = validateRows(dictRows.value);
-  if (message) {
-    ElMessage.warning(message);
-    return;
+  const isCompany = dictTab.value === "company";
+  const groups = isCompany
+    ? [companyRows.value, centerRows.value]
+    : [dictRows.value];
+  for (const rows of groups) {
+    const message = validateRows(rows);
+    if (message) {
+      ElMessage.warning(message);
+      return;
+    }
+  }
+  if (isCompany) {
+    const names = new Set(companyRows.value.map((row) => row.name.trim()));
+    const orphans = centerRows.value.filter((row) => !names.has(row.parent_name));
+    if (orphans.length) {
+      ElMessage.warning(`有 ${orphans.length} 个二级公司未归属一级公司，请先选择所属公司`);
+      return;
+    }
   }
   dictSaving.value = true;
   try {
-    const result = await api.updateDict(dictTab.value, payloadOf(dictRows.value));
-    if (settings.value) {
-      settings.value.dicts[dictTab.value] = result.items;
+    if (isCompany) {
+      const companies = await api.updateDict("company", payloadOf(companyRows.value));
+      const centers = await api.updateDict("center", payloadOf(centerRows.value));
+      if (settings.value) {
+        settings.value.dicts.company = companies.items;
+        settings.value.dicts.center = centers.items;
+      }
+      companyRows.value = companies.items.map(toEditable);
+      centerRows.value = centers.items.map(toEditable);
+    } else {
+      const result = await api.updateDict(dictTab.value, payloadOf(dictRows.value));
+      if (settings.value) {
+        settings.value.dicts[dictTab.value] = result.items;
+      }
+      dictRows.value = result.items.map(toEditable);
     }
-    dictRows.value = result.items.map(toEditable);
     await settingsStore.load(true);
     ElMessage.success("字段字典已保存");
   } catch (exc) {
     ElMessage.error(exc instanceof Error ? exc.message : "保存失败");
+    // 两级字典可能只成功了一组，重新拉取以保持本地状态一致
+    await load().catch(() => undefined);
   } finally {
     dictSaving.value = false;
   }
@@ -945,7 +1218,7 @@ async function load() {
   try {
     const data = await api.settings();
     settings.value = data;
-    dictRows.value = snapshot("ip_type");
+    resetDict();
     stageRows.value = snapshot("stage");
     const rule = data.annual_fee;
     feeForm.enabled = rule.enabled;
@@ -954,7 +1227,6 @@ async function load() {
     feeForm.include_overdue = rule.include_overdue;
     feeForm.notify_email = rule.notify_email;
     resetPolicy();
-    void loadTeamNames();
   } catch {
     settings.value = null;
     error.value = true;
@@ -1079,7 +1351,7 @@ async function removeTemplate(tpl: WorkflowTemplate) {
 async function reloadSettings() {
   const data = await api.settings();
   settings.value = data;
-  dictRows.value = snapshot(dictTab.value);
+  resetDict();
   stageRows.value = snapshot("stage");
   void settingsStore.load(true);
 }
@@ -1087,10 +1359,131 @@ async function reloadSettings() {
 onMounted(() => {
   void load();
   void settingsStore.load();
+  window.addEventListener("scroll", onSettingsScroll, { passive: true });
+  // 若 URL 带锚点，数据渲染后跳转过去
+  const hash = window.location.hash.slice(1);
+  if (hash && tocItems.some((item) => item.id === hash)) {
+    window.setTimeout(() => jumpTo(hash), 400);
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("scroll", onSettingsScroll);
 });
 </script>
 
 <style scoped>
+/* -------------------------------------------------------------------------
+   系统设置：两栏布局 + 目录导航
+   ------------------------------------------------------------------------- */
+.page-meta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 186px minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.settings-toc {
+  position: sticky;
+  top: 84px;
+  align-self: start;
+  padding: 8px 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.toc-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toc-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toc-group-label {
+  padding: 0 10px 5px;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.8px;
+}
+
+.toc-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--muted-strong);
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.toc-link:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.toc-link.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.toc-link.active :deep(svg) {
+  color: var(--primary);
+}
+
+.toc-foot {
+  margin: 12px 4px 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  text-align: center;
+}
+
+.settings-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.setting-card {
+  scroll-margin-top: 84px;
+}
+
+/* 组件内部的独立卡片锚点（待推送内容 / 投递日志） */
+.settings-main :deep(#sec-push),
+.settings-main :deep(#sec-log) {
+  scroll-margin-top: 84px;
+}
+
 .state-panel {
   display: flex;
   min-height: 220px;
@@ -1106,9 +1499,9 @@ onMounted(() => {
 
 .seg-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
-  max-width: 240px;
+  max-width: 520px;
   margin-bottom: 14px;
   padding: 3px;
   border-radius: 10px;
@@ -1169,7 +1562,7 @@ onMounted(() => {
 }
 
 .opt-row:hover {
-  background: #f1f3ee;
+  background: var(--line);
 }
 
 .opt-index {
@@ -1185,14 +1578,26 @@ onMounted(() => {
   max-width: 260px;
 }
 
+/* 流程阶段行：名称列收窄、说明列加长，把空间让给更常编辑的说明 */
+.stage-row .opt-name {
+  flex: 0 1 124px;
+  min-width: 104px;
+  max-width: 146px;
+}
+
 .stage-hint {
-  flex: 1 1 200px;
+  flex: 1 1 320px;
 }
 
 .stage-move {
   display: flex;
   flex: 0 0 auto;
   gap: 2px;
+}
+
+/* 移动箭头比普通图标略深、笔画更实，避免与左侧淡灰序号混淆 */
+.stage-move .icon-action {
+  color: var(--ink-2);
 }
 
 .stage-move .icon-action:first-child {
@@ -1207,7 +1612,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-strong);
   cursor: pointer;
@@ -1216,13 +1621,19 @@ onMounted(() => {
 }
 
 .icon-action:hover:not(:disabled) {
-  background: #ecece6;
+  background: var(--surface-soft);
   color: var(--ink-2);
 }
 
+.icon-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
 .icon-action:disabled {
-  color: #c3c6bf;
+  color: var(--muted-strong);
   cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .icon-action .flip {
@@ -1253,37 +1664,328 @@ onMounted(() => {
   text-align: center;
 }
 
+/* 全部公司：一级 + 二级树形结构 */
+.company-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.company-group {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.company-row {
+  background: transparent;
+}
+
+.company-row:hover {
+  background: transparent;
+}
+
+.child-count {
+  background: transparent;
+  color: var(--muted-strong);
+  white-space: nowrap;
+}
+
+.center-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 6px 0 0 30px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--line);
+  list-style: none;
+}
+
+.center-row {
+  background: var(--surface);
+}
+
+.center-row:hover {
+  background: var(--surface);
+}
+
+.child-index {
+  color: var(--muted-strong);
+  font-size: var(--fs-sm);
+}
+
+.center-empty {
+  margin: 6px 0 0 42px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+}
+
+.orphan-block {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.orphan-title {
+  margin-bottom: 8px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.orphan-block .center-row {
+  margin-bottom: 5px;
+}
+
+.orphan-select {
+  flex: 0 0 150px;
+}
+
 .card-actions {
   display: flex;
+  justify-content: flex-end;
   gap: 10px;
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 
-/* 流程模板 */
-.tpl-list {
+/* 流程模板：竖向模板卡片 + 内置流程横向参照 */
+.tpl-head-side {
   display: flex;
-  flex-direction: column;
+  flex: 0 0 auto;
+  align-items: center;
   gap: 10px;
+}
+
+.tpl-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.tpl-row {
+.tpl-default,
+.tpl-list > .opt-empty {
+  grid-column: 1 / -1;
+}
+
+/* 系统内置：虚线横向参照条 */
+.tpl-default {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 20px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border: 1px dashed rgba(46, 91, 69, 0.32);
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 
-.tpl-main {
+.tpl-default-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.tpl-default-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tpl-default-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--gray);
+  color: var(--gray-ink);
+}
+
+.tpl-default .tpl-desc {
+  margin-top: 4px;
+}
+
+.tpl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  max-width: 100%;
+}
+
+.tpl-chip {
+  position: relative;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.tpl-chip + .tpl-chip {
+  margin-left: 18px;
+}
+
+.tpl-chip + .tpl-chip::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 9px;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--muted);
+}
+
+.tpl-chip + .tpl-chip::after {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-top: 1px solid var(--muted);
+  border-right: 1px solid var(--muted);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+/* 自建模板：竖向卡片，阶段自上而下步骤链 */
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+  animation: tpl-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.tpl-list > .tpl-card:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.tpl-list > .tpl-card:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.tpl-list > .tpl-card:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.tpl-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(46, 91, 69, 0.36);
+  box-shadow: 0 6px 16px rgba(29, 33, 30, 0.08);
+}
+
+.tpl-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface-soft);
+}
+
+.tpl-card-head .tpl-name {
   flex: 1;
   min-width: 0;
+}
+
+.tpl-card-head .tpl-actions {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.tpl-card-body {
+  flex: 1;
+  padding: 12px;
+}
+
+.tpl-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tpl-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.tpl-step-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+/* 步骤间竖向连线 */
+.tpl-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 27px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--line);
+}
+
+/* 末段为流程终点，用绿色收尾 */
+.tpl-step:last-child .tpl-step-dot {
+  background: var(--green);
+  color: var(--green-ink);
+}
+
+.tpl-step-name {
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+@keyframes tpl-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .tpl-name {
@@ -1297,24 +1999,9 @@ onMounted(() => {
 }
 
 .tpl-desc {
-  margin-top: 4px;
   color: var(--muted-strong);
   font-size: var(--fs-xs);
   line-height: 1.5;
-}
-
-.tpl-stages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 0;
-  margin-top: 8px;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.7;
-}
-
-.tpl-stage {
-  white-space: nowrap;
 }
 
 .tpl-actions {
@@ -1323,9 +2010,15 @@ onMounted(() => {
   gap: 8px;
 }
 
-.tpl-row-default {
-  background: var(--surface, #fbfcfa);
-  border: 1px dashed var(--line);
+@media (prefers-reduced-motion: reduce) {
+  .tpl-card {
+    animation: none;
+    transition: none;
+  }
+
+  .tpl-card:hover {
+    transform: none;
+  }
 }
 
 .tpl-add-hint {
@@ -1378,8 +2071,8 @@ onMounted(() => {
 }
 
 .drag-handle {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
   line-height: 1;
   letter-spacing: -2px;
   cursor: grab;
@@ -1406,157 +2099,68 @@ onMounted(() => {
   gap: 10px;
 }
 
-/* 工作流与权限 */
-.policy-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  margin-top: 18px;
-}
 
-.policy-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.policy-field :deep(.el-select) {
-  width: 100%;
-}
-
-.policy-label {
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
-
-.policy-desc {
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-}
-
-.policy-readonly {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-size: var(--fs-xs);
-}
-
-.policy-readonly strong {
-  font-weight: 600;
-}
-
-.readonly-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.readonly-tag {
-  padding: 2px 8px;
-  border-radius: 9px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: var(--fs-xs);
-}
 .btn-tiny {
   margin-left: auto;
   padding: 3px 9px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.3;
   flex-shrink: 0;
 }
 
-.policy-switches {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 20px;
+/* 流转规则：单行紧凑条，两个开关并排 */
+.rule-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+  margin-top: 16px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
 }
 
-.policy-switch {
+.rule-bar-label {
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+/* 独立流转规则卡片：rule-bar 不再需要顶部外边距 */
+.rule-bar-standalone {
+  margin-top: 0;
+  gap: 14px 40px;
+  padding: 14px 16px;
+}
+
+.rule-bar-standalone .rule-item {
+  min-width: 240px;
+}
+
+.rule-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--surface-soft);
   cursor: pointer;
 }
 
-.policy-switch strong {
-  display: block;
+.rule-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.rule-text strong {
   color: var(--ink);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
 
-.policy-switch em {
-  display: block;
-  margin-top: 4px;
+.rule-text em {
   color: var(--muted-strong);
   font-size: var(--fs-xs);
   font-style: normal;
-  line-height: 1.5;
-}
-
-.policy-map {
-  margin-top: 20px;
-  padding: 16px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
-  background: var(--surface-soft);
-}
-
-.policy-map-title {
-  margin: 0 0 12px;
-  font-size: var(--fs-xs);
-  font-weight: 700;
-}
-
-.policy-map-desc {
-  margin: -6px 0 12px;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-}
-
-.policy-map-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.policy-map-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.policy-map-stage {
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.policy-map-arrow {
-  flex-shrink: 0;
-  color: var(--muted-strong);
-}
-
-.policy-map-row :deep(.el-select) {
-  flex: 1;
-  min-width: 0;
 }
 
 /* 年费规则 */
@@ -1589,31 +2193,93 @@ onMounted(() => {
   font-size: var(--fs-xs);
 }
 
-@media (max-width: 900px) {
-  .fee-grid {
-    grid-template-columns: minmax(0, 1fr);
+/* 目录导航：中等屏收窄，窄屏改为横向粘性条 */
+@media (max-width: 1280px) {
+  .settings-layout {
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 16px;
   }
 
-  .policy-grid,
-  .policy-switches,
-  .policy-map-grid {
+  .toc-link {
+    gap: 7px;
+    padding: 7px 8px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .settings-layout {
+    display: block;
+  }
+
+  .settings-toc {
+    position: sticky;
+    top: 64px;
+    z-index: 20;
+    margin-bottom: 16px;
+    padding: 8px;
+    border-radius: 12px;
+  }
+
+  .toc-nav {
+    flex-direction: row;
+    gap: 10px;
+    overflow-x: auto;
+  }
+
+  .toc-group {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .toc-group-label {
+    display: none;
+  }
+
+  .toc-link {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .toc-foot {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .fee-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 620px) {
+  .seg-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: none;
+  }
+
   .opt-row {
     flex-wrap: wrap;
   }
 
   .opt-name,
-  .stage-hint {
+  .stage-hint,
+  .stage-row .opt-name {
     flex: 1 1 100%;
     max-width: none;
   }
 
   .opt-usage {
     order: 5;
+  }
+
+  .center-list,
+  .center-empty {
+    margin-left: 8px;
+  }
+
+  .orphan-select {
+    flex: 1 1 100%;
   }
 }
 </style>

@@ -7,7 +7,10 @@ from app.db.base import Base
 
 
 class DictOption(Base):
-    """基础字段字典：知识产权类别 / 法律状态 / 流程阶段。"""
+    """基础字段字典：知识产权类别 / 法律状态 / 流程阶段 / 公司 / 代理公司。
+
+    parent_name 仅用于二级公司：center 组指向所属 company；其余组留空。
+    """
 
     __tablename__ = "dict_options"
 
@@ -16,6 +19,7 @@ class DictOption(Base):
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     color: Mapped[str] = mapped_column(String(16), default="")
     hint: Mapped[str] = mapped_column(String(128), default="")
+    parent_name: Mapped[str] = mapped_column(String(64), default="", server_default="")
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

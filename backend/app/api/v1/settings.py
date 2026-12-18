@@ -8,7 +8,9 @@ from app.schemas.system import (
     DICT_GROUPS,
     TemplateCreate,
     TemplateUpdate,
+    UsefulLinksUpdate,
     WorkflowPolicy,
+    LifecycleChartUpdate,
 )
 from app.services import ip_service, settings_service
 from app.services.settings_service import SettingsError
@@ -32,10 +34,49 @@ def update_dict(group: str, payload: DictGroupUpdate, db: Session = Depends(get_
     return {"group": group, "items": items}
 
 
+@router.put("/settings/useful-links")
+def update_useful_links(payload: UsefulLinksUpdate, db: Session = Depends(get_db)) -> dict:
+    try:
+        groups = settings_service.update_useful_links(
+            db, [group.model_dump() for group in payload.groups]
+        )
+    except SettingsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"groups": groups}
+
+
+@router.get("/settings/lifecycle-chart")
+def read_lifecycle_chart(db: Session = Depends(get_db)) -> dict:
+    return settings_service.get_lifecycle_chart(db)
+
+
+@router.put("/settings/lifecycle-chart")
+def update_lifecycle_chart(
+    payload: LifecycleChartUpdate, db: Session = Depends(get_db)
+) -> dict:
+    try:
+        return settings_service.update_lifecycle_chart(db, payload.model_dump())
+    except SettingsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.put("/settings/annual-fee")
 def update_annual_fee(payload: AnnualFeeRule, db: Session = Depends(get_db)) -> dict:
     try:
         return settings_service.update_annual_fee_rule(db, payload.model_dump())
+    except SettingsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/settings/todo-rules")
+def read_todo_rules(db: Session = Depends(get_db)) -> dict:
+    return settings_service.get_todo_rules(db)
+
+
+@router.put("/settings/todo-rules")
+def update_todo_rules(payload: dict, db: Session = Depends(get_db)) -> dict:
+    try:
+        return settings_service.update_todo_rules(db, payload)
     except SettingsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

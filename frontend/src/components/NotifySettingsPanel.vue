@@ -1,18 +1,24 @@
 <template>
-  <section class="card notify-card">
-    <div class="card-head">
-      <div>
-        <h2 class="card-title">群机器人提醒</h2>
-        <p class="card-subtitle">
-          把期限到期、待复核提醒发送到企业微信 / 钉钉群。发到哪个群完全由下面渠道的 Webhook 决定；这里不会读取或同步聊天内容。
-        </p>
-      </div>
-      <el-switch v-model="policy.enabled" size="small" @change="savePolicy" />
-    </div>
-
-    <div v-if="loading" class="notify-state">正在加载通知配置…</div>
+  <div class="notify-root setting-card">
+    <div v-if="loading" class="card notify-state">正在加载通知配置…</div>
 
     <template v-else>
+      <!-- 卡片一：群机器人提醒（渠道 + 策略） -->
+      <section class="card notify-card">
+        <div class="card-head">
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="bell" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">群机器人提醒</h2>
+              <p class="card-subtitle">
+                把期限到期、待复核提醒发送到企业微信 / 钉钉群。发到哪个群完全由下面渠道的 Webhook 决定；这里不会读取或同步聊天内容。
+              </p>
+            </div>
+          </div>
+          <el-switch v-model="policy.enabled" size="small" @change="savePolicy" />
+        </div>
       <!-- 渠道 -->
       <div class="notify-block">
         <div class="notify-block-head">
@@ -103,13 +109,21 @@
           </div>
         </div>
       </div>
+      </section>
 
-      <!-- 推送 -->
-      <div class="notify-block">
-        <div class="notify-block-head">
-          <div>
-            <h3 class="notify-block-title">待推送内容</h3>
-            <p class="block-desc">点「刷新预览」重新计算；同一事项每天只推送一次。</p>
+      <!-- 卡片二：待推送内容 -->
+      <section id="sec-push" class="card push-card setting-card">
+        <div class="card-head">
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="doc" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">待推送内容</h2>
+              <p class="card-subtitle">
+                实时预览即将推送的事项；点「刷新预览」重新计算，同一事项每天只推送一次。
+              </p>
+            </div>
           </div>
           <span class="tag tag-beige">待推送 {{ previewTotal }} 条</span>
         </div>
@@ -147,14 +161,21 @@
           已推送过跳过 {{ dispatchResult.skipped }} 条
           <span v-if="dispatchResult.message">（{{ dispatchResult.message }}）</span>
         </div>
-      </div>
+      </section>
 
-      <!-- 投递日志 -->
-      <div class="notify-block">
-        <div class="notify-block-head">
-          <div>
-            <h3 class="notify-block-title">投递日志</h3>
-            <p class="block-desc">记录每次发送的结果，仅用于排查“群里为什么没收到”；可单条删除。</p>
+      <!-- 卡片三：投递日志 -->
+      <section id="sec-log" class="card log-card setting-card">
+        <div class="card-head">
+          <div class="card-heading">
+            <span class="card-badge">
+              <AppIcon name="list" :size="17" />
+            </span>
+            <div>
+              <h2 class="card-title">投递日志</h2>
+              <p class="card-subtitle">
+                记录每次发送的结果，仅用于排查“群里为什么没收到”；可单条删除。
+              </p>
+            </div>
           </div>
           <div class="log-actions">
             <button class="btn btn-ghost btn-small" type="button" @click="loadDeliveries">刷新</button>
@@ -193,7 +214,7 @@
           </ul>
           <div v-else class="notify-empty">暂无投递记录。</div>
         </div>
-      </div>
+      </section>
     </template>
 
     <!-- 渠道编辑对话框 -->
@@ -253,7 +274,7 @@
         </span>
       </template>
     </el-dialog>
-  </section>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -506,6 +527,13 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 三张卡片纵向排列，间距与设置页其它区块一致 */
+.notify-root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .notify-state,
 .notify-empty {
   padding: 14px 2px;
@@ -519,10 +547,17 @@ onMounted(async () => {
   border-top: 1px solid var(--line);
 }
 
-.notify-block:first-of-type {
+/* card-head 紧接的第一个分区不再加分隔线 */
+.notify-card .card-head + .notify-block {
   padding-top: 4px;
   margin-top: 0;
   border-top: none;
+}
+
+/* 拆出的两张卡片：head 与内容之间的呼吸 */
+.push-card .notify-actions,
+.log-card .scroll-box {
+  margin-top: 2px;
 }
 
 .notify-block-head {
@@ -719,7 +754,7 @@ onMounted(async () => {
 
 .log-error {
   margin-top: 4px;
-  color: var(--danger, #b4544a);
+  color: var(--red-ink);
   font-size: var(--fs-2xs);
   word-break: break-all;
 }
@@ -737,16 +772,33 @@ onMounted(async () => {
   flex: 0 0 auto;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-strong);
   cursor: pointer;
-  transition: background 0.14s, color 0.14s;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
-.icon-btn.danger:hover {
-  background: rgba(180, 84, 74, 0.08);
-  color: var(--danger, #b4544a);
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.icon-btn.danger:hover:not(:disabled) {
+  background: var(--red);
+  color: var(--red-ink);
+}
+
+.icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .log-actions {

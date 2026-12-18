@@ -51,7 +51,7 @@ const icon = props.icon;
   display: grid;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--primary-soft);
   color: var(--primary);
   place-items: center;

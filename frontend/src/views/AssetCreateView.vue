@@ -1,15 +1,15 @@
 <template>
   <div class="page">
     <div>
-      <router-link class="back-link" to="/assets">
+      <router-link class="back-link" :to="backLink.to">
         <AppIcon name="chevron-left" :size="14" />
-        返回案件列表
+        {{ backLink.label }}
       </router-link>
     </div>
 
     <section class="page-head">
       <div>
-        <h1 class="page-title">新建专利案件</h1>
+        <h1 class="page-title">新建案件</h1>
         <p class="page-subtitle">
           按分组录入案件档案，带 <span class="required">*</span> 的字段为必填项；创建后可在详情页由专利管理员推进状态与流程。
         </p>
@@ -54,7 +54,7 @@
           <div class="field-row">
             <div class="field">
               <label>发明人 <span class="required">*</span></label>
-              <el-input v-model="form.inventors" placeholder="多人请用顿号分隔" clearable />
+              <InventorInput v-model="form.inventors" placeholder="输入姓名后回车，可继续添加" />
             </div>
             <div class="field">
               <label>申请人 / 申请单位 <span class="required">*</span></label>
@@ -71,15 +71,20 @@
             </div>
             <div class="field">
               <label>
-                {{ form.company === "达利" ? "申请中心" : "所属中心 / 部门" }}
-                <span v-if="form.company === '达利'" class="required">*</span>
+                {{ centersOf(form.company).length ? "申请中心" : "所属中心 / 部门" }}
+                <span v-if="centersOf(form.company).length" class="required">*</span>
               </label>
               <el-select
-                v-if="form.company === '达利'"
+                v-if="centersOf(form.company).length"
                 v-model="form.center"
                 placeholder="选择申请中心"
               >
-                <el-option v-for="item in DARLI_CENTERS" :key="item" :label="item" :value="item" />
+                <el-option
+                  v-for="item in centersOf(form.company)"
+                  :key="item"
+                  :label="item"
+                  :value="item"
+                />
               </el-select>
               <el-input v-else v-model="form.center" placeholder="如：研发中心（选填）" clearable />
             </div>
@@ -214,7 +219,19 @@
               <el-select v-model="form.stage" placeholder="选择生命周期状态">
                 <el-option v-for="item in stages" :key="item" :label="item" :value="item" />
               </el-select>
-              <span class="field-hint">法律状态将根据所选阶段自动确定</span>
+              <span class="field-hint">法律状态默认按阶段带出建议值，可在下方单独指定</span>
+            </div>
+            <div class="field">
+              <label>法律状态</label>
+              <el-select
+                v-model="form.legal_status"
+                placeholder="默认按阶段带出建议值"
+                clearable
+                filterable
+              >
+                <el-option v-for="item in legalStatusOptions" :key="item" :label="item" :value="item" />
+              </el-select>
+              <span class="field-hint">已与阶段解耦，可按国知局公示口径直接指定</span>
             </div>
             <div class="field">
               <label>流程模板</label>
@@ -408,18 +425,22 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
+import InventorInput from "@/components/InventorInput.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import type { AssetCreateInput } from "@/types/ip";
-import { formatSize } from "@/utils/format";
+import { formatInventors, formatSize, splitInventors } from "@/utils/format";
+import { useBackLink } from "@/utils/breadcrumb";
 
 const router = useRouter();
+// 「返回」沿访问路径原路返回；直接打开新建页时兜底回案件列表
+const backLink = useBackLink({ label: "返回案件列表", to: "/assets" });
 const settingsStore = useSettingsStore();
 const submitting = ref(false);
 
 // 字典与模板均取自系统设置（管理员可维护），加载前用兜底值
 const FALLBACK_TYPES = ["发明专利", "实用新型", "外观设计", "软件著作权"];
-const FALLBACK_STAGES = ["草稿", "撰写中", "审核中", "待提交", "提交跟进", "已受理", "已授权"];
+const FALLBACK_STAGES = ["草稿", "撰写中", "审核中", "待提交", "提交跟进", "已受理", "待答复", "已授权"];
 const types = computed(() => settingsStore.ipTypes.length ? settingsStore.ipTypes : FALLBACK_TYPES);
 const stages = computed(() => {
   const names = (settingsStore.settings?.dicts.stage ?? [])
@@ -427,17 +448,25 @@ const stages = computed(() => {
     .map((item) => item.name);
   return names.length ? names : FALLBACK_STAGES;
 });
+const legalStatusOptions = computed(
+  () =>
+    (settingsStore.settings?.dicts.legal_status ?? [])
+      .filter((item) => item.enabled)
+      .map((item) => item.name),
+);
 const templates = computed(() => settingsStore.settings?.templates ?? []);
 const templateHint = computed(() => {
   const tpl = templates.value.find((item) => item.id === form.template_id);
   if (!tpl) return "";
   return tpl.description || `阶段：${tpl.stages.join(" → ")}`;
 });
-const companies = ["达利", "达峪", "誉依"];
-/** 达利公司的申请中心（必选二级下拉） */
-const DARLI_CENTERS = ["AT", "GB", "KN"];
+// 公司 / 二级公司 / 代理机构均由系统设置中的字段字典驱动
+const companies = computed(() => settingsStore.companies);
+const agencies = computed(() => settingsStore.agencies);
+function centersOf(company: string): string[] {
+  return settingsStore.companyChildren[company] ?? [];
+}
 const owners = ref(["Alex Morgan", "陈思远", "林悦", "周宁", "许知行", "沈嘉"]);
-const agencies = ["知见", "九洲", "杭诚", "华进知识产权", "中科专利商标"];
 
 const form = reactive({
   name: "",
@@ -457,6 +486,7 @@ const form = reactive({
   fee_amount: 0 as number,
   fee_status: "",
   stage: "撰写中",
+  legal_status: "",
   template_id: null as number | null,
   owner: "陈思远",
   due_on: "" as string,
@@ -465,14 +495,22 @@ const form = reactive({
 
 const submitStage = computed(() => form.stage || "撰写中");
 
-// 达利公司必须指定申请中心：默认 AT；切到其它公司时清掉误选的中心代码
+// 有二级公司的公司必须指定申请中心：默认取第一项；切到其它公司时清掉误选的中心代码
 watch(
-  () => form.company,
-  (company) => {
-    if (company === "达利") {
-      if (!DARLI_CENTERS.includes(form.center)) form.center = "AT";
-    } else if (DARLI_CENTERS.includes(form.center)) {
-      form.center = "";
+  [() => form.company, () => settingsStore.settings],
+  ([company]) => {
+    if (settingsStore.companies.length && !settingsStore.companies.includes(company)) {
+      form.company = settingsStore.companies[0];
+      return;
+    }
+    const children = centersOf(company);
+    if (children.length) {
+      if (!children.includes(form.center)) form.center = children[0];
+    } else {
+      const belongsToOther = Object.values(settingsStore.companyChildren).some((list) =>
+        list.includes(form.center),
+      );
+      if (belongsToOther) form.center = "";
     }
   },
   { immediate: true },
@@ -572,7 +610,7 @@ function parseDisclosure() {
   };
   let count = 0;
   if (found.name && !form.name.trim()) { form.name = found.name; count += 1; }
-  if (found.inventors && !form.inventors.trim()) { form.inventors = found.inventors; count += 1; }
+  if (found.inventors && !form.inventors.trim()) { form.inventors = formatInventors(found.inventors); count += 1; }
   if (found.applicant && !form.applicant.trim()) { form.applicant = found.applicant; count += 1; }
   if (found.application_no && !form.application_no.trim()) {
     form.application_no = found.application_no;
@@ -586,7 +624,7 @@ function parseDisclosure() {
 }
 
 function firstInventor(): string {
-  return form.inventors.split(/[、,，;；/]/).map((item) => item.trim()).find(Boolean) ?? "";
+  return splitInventors(form.inventors)[0] ?? "";
 }
 
 function validateForm(requireAll: boolean): string {
@@ -596,8 +634,9 @@ function validateForm(requireAll: boolean): string {
     if (!form.inventors.trim()) return "请填写发明人";
     if (!form.applicant.trim()) return "请填写申请人 / 申请单位";
     if (!form.company) return "请选择所属公司";
-    if (form.company === "达利" && !DARLI_CENTERS.includes(form.center)) {
-      return "达利公司必须选择申请中心（AT / GB / KN）";
+    const children = centersOf(form.company);
+    if (children.length && !children.includes(form.center)) {
+      return `${form.company} 必须选择二级公司（申请中心）`;
     }
     if (!form.owner) return "请选择案件负责人";
     if (!form.stage) return "请选择生命周期状态";
@@ -619,7 +658,7 @@ function buildPayload(draft: boolean): AssetCreateInput {
     center: form.center.trim(),
     agency: form.agency,
     first_inventor: firstInventor(),
-    inventors: form.inventors.trim(),
+    inventors: formatInventors(form.inventors),
     applicant: form.applicant.trim(),
     owner: form.owner,
     application_no: form.application_no.trim(),
@@ -631,6 +670,7 @@ function buildPayload(draft: boolean): AssetCreateInput {
     due_on: form.due_on || null,
     note: form.note.trim(),
     stage: draft ? "草稿" : form.stage,
+    legal_status: form.legal_status || "",
     template_id: form.template_id ?? null,
     fee_due: form.fee_due || null,
     fee_amount: Number(form.fee_amount) || 0,
@@ -707,7 +747,7 @@ function saveDraft() {
 }
 
 .required {
-  color: #b4544a;
+  color: var(--red-ink);
 }
 
 /* 分组卡片 */
@@ -865,12 +905,17 @@ function saveDraft() {
   gap: 14px;
   padding: 24px 22px;
   margin-top: 18px;
-  border: 1px dashed #ccd3c5;
-  border-radius: 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-lg);
   background: var(--surface-soft);
   color: var(--primary);
   cursor: pointer;
   transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.upload-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
 }
 
 .upload-box:hover,
@@ -890,7 +935,7 @@ function saveDraft() {
 }
 
 .upload-box.dragging .upload-icon {
-  background: #fff;
+  background: var(--surface);
 }
 
 .upload-title {

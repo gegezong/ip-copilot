@@ -11,11 +11,14 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.logging import logger, setup_logging
 from app.db.session import SessionLocal
-from app.services import audit_service, auth_service, notify_service
+from datetime import date
+
+from app.services import audit_service, auth_service, notify_service, permission_service, todo_service
 
 
 async def _notify_loop() -> None:
-    """按策略定时扫描并推送提醒。策略关闭或没有渠道时自动空转。"""
+    """按策略定时扫描并推送提醒，并每日兜底补建期限待办。"""
+    last_scan_date: date | None = None
     while True:
         interval = 30
         try:
@@ -24,6 +27,15 @@ async def _notify_loop() -> None:
                 interval = max(5, int(policy.get("interval_minutes", 30)))
                 if policy.get("enabled") and policy.get("auto_dispatch"):
                     notify_service.dispatch(db)
+                # 每日一次兜底扫描期限待办；按日期分桶，同一天只跑一次
+                today = date.today()
+                if last_scan_date != today:
+                    todo_service.scan_deadline_todos(db)
+                    # 案件截止日已过且未处理的，自动生成逾期提醒待办
+                    todo_service.ensure_overdue_asset_todos(db)
+                    # 复核记录已决策但任务仍活跃的历史数据，自动归档
+                    todo_service.reconcile_review_todos(db)
+                    last_scan_date = today
         except Exception:
             # 通知失败不能影响主服务，下一轮继续尝试
             logger.exception("定时推送失败，本轮跳过")
@@ -57,17 +69,13 @@ app.add_middleware(
 # 无需登录即可访问的接口
 PUBLIC_PATHS = {
     "/api/v1/auth/login",
+    "/api/v1/auth/providers",
+    "/api/v1/auth/dingtalk/login-url",
+    "/api/v1/auth/dingtalk/callback",
     "/api/v1/health",
     "/api/v1/ready",
 }
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-# 只读用户仍可使用 AI 助手、数据导出（只读操作）、登出与修改自己的密码
-READONLY_ALLOWED_WRITE_PREFIXES = (
-    "/api/v1/ai/",
-    "/api/v1/auth/logout",
-    "/api/v1/auth/change-password",
-    "/api/v1/assets/export",
-)
 # 这些前缀的写操作由路由内显式记录审计，中间件不再重复记录
 EXPLICIT_AUDIT_PREFIXES = ("/api/v1/auth/", "/api/v1/backup")
 # 敏感读操作也需要留痕
@@ -76,7 +84,7 @@ AUDITED_READ_PREFIXES = ("/api/v1/assets/export",)
 
 @app.middleware("http")
 async def auth_guard(request: Request, call_next):
-    """统一鉴权：接口需登录；写操作仅管理员可执行（AI 助手除外）。"""
+    """统一鉴权：接口需登录；写操作按功能权限校验（管理类仅管理员，AI/登出/改密始终允许）。"""
     path = request.url.path
     # OPTIONS 预检不带 Cookie，必须放行，否则跨域部署下前端请求全部失败
     if (
@@ -97,11 +105,32 @@ async def auth_guard(request: Request, call_next):
         request.state.user = user
         request.state.client_ip = audit_service.client_ip(request)
 
-        if request.method in WRITE_METHODS and not path.startswith(READONLY_ALLOWED_WRITE_PREFIXES):
-            if user.role != "admin":
-                return JSONResponse(
-                    status_code=403, content={"detail": "只读账号无权执行此操作"}
-                )
+        # 首次登录或密码被重置后：除改密与登出外，不允许任何写操作
+        if (
+            request.method in WRITE_METHODS
+            and getattr(user, "must_change_password", False)
+            and not path.startswith(
+                ("/api/v1/auth/change-password", "/api/v1/auth/logout")
+            )
+        ):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "首次登录或密码被重置后，请先修改初始密码"},
+            )
+
+        if request.method in WRITE_METHODS and user.role != "admin":
+            feature = permission_service.required_feature(request.method, path)
+            if feature is not None:
+                granted = permission_service.effective_permissions(db, user)
+                if feature not in granted:
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "detail": permission_service.denied_message(
+                                feature, user.role
+                            )
+                        },
+                    )
 
     return await call_next(request)
 

@@ -1,8 +1,8 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auth import User, UserSession
@@ -15,6 +15,7 @@ from app.models.ip import (
     Deadline,
     IpAsset,
     IpDocument,
+    ProgressEvent,
     ReviewItem,
     Task,
 )
@@ -27,15 +28,32 @@ from app.schemas.ip import (
     BusinessRoleCreate,
     BusinessRoleUpdate,
     DeadlineCreate,
+    DeadlineHandle,
+    DeadlineOverdueHandle,
+    DeadlineUpdate,
+    OverdueHandle,
+    ProgressEventCreate,
+    ProgressEventUpdate,
     TaskCreate,
     TeamMemberCreate,
     TeamMemberUpdate,
     TransitionCreate,
 )
-from app.services import settings_service
+from app.services import settings_service, todo_service
 
-ACTIVE_STAGES = ("撰写中", "审核中", "待提交", "提交跟进")
-STAGE_ORDER = ("草稿", "撰写中", "审核中", "待提交", "提交跟进", "已授权", "已驳回", "已失效")
+ACTIVE_STAGES = ("撰写中", "审核中", "待提交", "提交跟进", "已受理", "待答复")
+STAGE_ORDER = (
+    "草稿",
+    "撰写中",
+    "审核中",
+    "待提交",
+    "提交跟进",
+    "已受理",
+    "待答复",
+    "已授权",
+    "已驳回",
+    "已失效",
+)
 # 列表筛选「已归档（全部）」使用的前端聚合值，匹配所有归档终态
 ARCHIVED_STAGE_FILTER = "__closed__"
 STAGE_HINTS = {
@@ -44,7 +62,33 @@ STAGE_HINTS = {
     "审核中": "等待复核与反馈",
     "待提交": "材料齐备，准备递交",
     "提交跟进": "等待受理与官方回执",
+    "已受理": "官方已受理，进入审查程序",
+    "待答复": "收到审查意见，准备答复材料",
 }
+
+# 概览页生命周期饼图：「进行中」按管理含义细分的口径。
+# 每项 = (名称, 包含的工作流阶段, 色调, 悬浮说明=所含阶段列表)。
+# 分组依据「球在谁手里」：内部处理（己方）→ 提交跟进（代理/递交）→ 官方审查（官方）。
+LIFECYCLE_PHASES = (
+    (
+        "内部处理",
+        ("草稿", "撰写中", "审核中", "待提交", "待答复"),
+        "beige",
+        "草稿、撰写中、审核中、待提交、待答复",
+    ),
+    (
+        "提交跟进",
+        ("提交跟进",),
+        "blue",
+        "提交跟进",
+    ),
+    (
+        "官方审查",
+        ("已受理",),
+        "cyan",
+        "已受理",
+    ),
+)
 
 STAGE_TONE = {
     "草稿": "gray",
@@ -52,6 +96,8 @@ STAGE_TONE = {
     "审核中": "violet",
     "待提交": "green",
     "提交跟进": "blue",
+    "已受理": "cyan",
+    "待答复": "violet",
     "已授权": "green",
     "已驳回": "red",
     "已失效": "gray",
@@ -75,6 +121,12 @@ CHECKLIST_POOL = [
     ],
 ]
 
+# 进入这些阶段时自动派发待复核事项：阶段 -> (事项标题, 复核要点)
+REVIEW_TEMPLATES = {
+    "审核中": ("说明书与权利要求复核", CHECKLIST_POOL[1]),
+    "待提交": ("提交材料复核", CHECKLIST_POOL[2]),
+}
+
 
 def _due_meta(due_on: date | None) -> tuple[int | None, str]:
     if not due_on:
@@ -87,14 +139,52 @@ def _due_meta(due_on: date | None) -> tuple[int | None, str]:
     return days, f"{days} 天后到期"
 
 
+_INVENTOR_SEPARATORS = re.compile(r"[、,，;；/]+")
+
+
+def normalize_inventors(value: str | None) -> str:
+    """规范发明人串：顿号/逗号/分号等分隔统一改为单个空格，人名内部空白折叠。
+
+    空格是发明人之间的正式分隔符，因此已用空格分隔的串原样保留（不按空格再拆分）。
+    """
+    parts = []
+    for chunk in _INVENTOR_SEPARATORS.split((value or "").strip()):
+        name = re.sub(r"\s+", " ", chunk).strip()
+        if name:
+            parts.append(name)
+    return " ".join(parts)
+
+
 def _first_name(inventors: str) -> str:
-    """从「甲、乙、丙」中取第一发明人。"""
-    parts = [part.strip() for part in re.split(r"[、,，;；/]", inventors or "") if part.strip()]
-    return parts[0] if parts else ""
+    """取第一发明人（发明人串已规范为空格分隔）。"""
+    parts = normalize_inventors(inventors).split(" ")
+    return parts[0] if parts and parts[0] else ""
+
+
+def _overdue_meta(asset: IpAsset) -> tuple[int | None, str, bool]:
+    """返回 (days_left, due_label, 是否仍处于逾期待处理态)。
+
+    已归档案件不再算逾期；已标记「已处理」的逾期不再标红，标签改为「逾期已处理」。
+    """
+    days, label = _due_meta(asset.due_on)
+    active = asset.stage not in settings_service.CLOSED_STAGES
+    resolved = (getattr(asset, "overdue_action", "") or "") == "已处理"
+    overdue = bool(active and days is not None and days < 0 and not resolved)
+    if days is not None and days < 0 and active and resolved:
+        label = "逾期已处理"
+    return days, label, overdue
+
+
+def _validate_legal_status(session: Session, status: str) -> str:
+    """法律状态需在字典中（阶段与法律状态已解耦，允许人工指定但值必须合法）。"""
+    known = settings_service.enabled_options(session, "legal_status")
+    if known and status not in known:
+        raise ValueError(f"法律状态「{status}」不在法律状态字典中")
+    return status
 
 
 def _asset_brief(asset: IpAsset, doc_count: int = 0) -> dict:
-    days, label = _due_meta(asset.due_on)
+    days, label, overdue = _overdue_meta(asset)
     return {
         "id": asset.id,
         "case_no": asset.case_no,
@@ -117,6 +207,12 @@ def _asset_brief(asset: IpAsset, doc_count: int = 0) -> dict:
         "due_on": asset.due_on,
         "due_label": label,
         "days_left": days,
+        "overdue": overdue,
+        "overdue_days": abs(days) if overdue and days is not None else 0,
+        "overdue_action": asset.overdue_action or "",
+        "overdue_note": asset.overdue_note or "",
+        "overdue_handled_at": asset.overdue_handled_at,
+        "overdue_handled_by": asset.overdue_handled_by or "",
         "pledge_status": asset.pledge_status,
         "rd_code": asset.rd_code,
         "note": asset.note,
@@ -126,7 +222,9 @@ def _asset_brief(asset: IpAsset, doc_count: int = 0) -> dict:
 
 def _doc_counts(session: Session) -> dict[int, int]:
     rows = session.execute(
-        select(IpDocument.asset_id, func.count(IpDocument.id)).group_by(IpDocument.asset_id)
+        select(IpDocument.asset_id, func.count(IpDocument.id)).group_by(
+            IpDocument.asset_id
+        )
     ).all()
     return {asset_id: count for asset_id, count in rows}
 
@@ -142,22 +240,30 @@ def _owner_options(session: Session) -> list[str]:
     """
     names: set[str] = set()
     ensure_business_roles(session)
-    owner_role = session.scalar(select(BusinessRole).where(BusinessRole.name == OWNER_ROLE_NAME))
+    owner_role = session.scalar(
+        select(BusinessRole).where(BusinessRole.name == OWNER_ROLE_NAME)
+    )
     if owner_role is not None:
         for member in session.scalars(
-            select(BusinessRoleMember).where(BusinessRoleMember.role_id == owner_role.id)
+            select(BusinessRoleMember).where(
+                BusinessRoleMember.role_id == owner_role.id
+            )
         ).all():
             if _valid_option(member.name):
                 names.add(member.name)
     for (name,) in session.execute(
-        select(IpAsset.owner).distinct().where(IpAsset.owner.isnot(None), IpAsset.owner != "")
+        select(IpAsset.owner)
+        .distinct()
+        .where(IpAsset.owner.isnot(None), IpAsset.owner != "")
     ).all():
         if _valid_option(name):
             names.add(name)
     return sorted(names)
 
 
-def _fee_map(session: Session, asset_ids: list[int]) -> dict[int, tuple[date, str, float]]:
+def _fee_map(
+    session: Session, asset_ids: list[int]
+) -> dict[int, tuple[date, str, float]]:
     """每个案件优先取待缴年费，其次取最近一次已缴记录。"""
     if not asset_ids:
         return {}
@@ -177,8 +283,15 @@ def _fee_map(session: Session, asset_ids: list[int]) -> dict[int, tuple[date, st
     return result
 
 
-def list_assets(
-    session: Session,
+# 列表「日期范围筛选」支持的日期字段：受理日期 / 授权日期为案件表字段，缴费日期取年费缴纳期限
+ASSET_DATE_FIELDS = {
+    "filed_on": IpAsset.filed_on,
+    "granted_on": IpAsset.granted_on,
+    "fee_due": None,  # 特殊处理：来自 Deadline 表（kind=年费缴纳）
+}
+
+
+def _assets_stmt(
     search: str = "",
     stage: str = "",
     ip_type: str = "",
@@ -186,9 +299,12 @@ def list_assets(
     center: str = "",
     owner: str = "",
     agency: str = "",
-    page: int = 1,
-    page_size: int = 10,
-) -> dict:
+    legal_status: str = "",
+    date_field: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+):
+    """案件列表与「全选列表」共用的筛选条件，保证两者口径一致。"""
     stmt = select(IpAsset)
     if search:
         like = f"%{search.strip()}%"
@@ -209,6 +325,8 @@ def list_assets(
             stmt = stmt.where(IpAsset.stage == stage)
     if ip_type:
         stmt = stmt.where(IpAsset.ip_type == ip_type)
+    if legal_status:
+        stmt = stmt.where(IpAsset.legal_status == legal_status)
     if company:
         stmt = stmt.where(IpAsset.company == company)
     if center:
@@ -217,6 +335,75 @@ def list_assets(
         stmt = stmt.where(IpAsset.owner == owner)
     if agency:
         stmt = stmt.where(IpAsset.agency == agency)
+    # 日期指定/范围筛选：只给了一端就是「从某日起」/「到某日止」，两端一致即指定日期
+    if date_from or date_to:
+        field = (date_field or "filed_on").strip()
+        if field == "fee_due":
+            sub = select(Deadline.asset_id).where(Deadline.kind == "年费缴纳")
+            if date_from:
+                sub = sub.where(Deadline.due_on >= date_from)
+            if date_to:
+                sub = sub.where(Deadline.due_on <= date_to)
+            stmt = stmt.where(IpAsset.id.in_(sub))
+        else:
+            col = ASSET_DATE_FIELDS.get(field, IpAsset.filed_on)
+            if date_from:
+                stmt = stmt.where(col >= date_from)
+            if date_to:
+                stmt = stmt.where(col <= date_to)
+    return stmt
+
+
+def list_asset_ids(
+    session: Session,
+    search: str = "",
+    stage: str = "",
+    ip_type: str = "",
+    company: str = "",
+    center: str = "",
+    owner: str = "",
+    agency: str = "",
+    legal_status: str = "",
+    date_field: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """按当前筛选条件返回全部案件 ID（不分页），供批量处理「全选列表」跨页选择。"""
+    stmt = _assets_stmt(
+        search, stage, ip_type, company, center, owner, agency,
+        legal_status, date_field, date_from, date_to,
+    )
+    ids = session.scalars(
+        stmt.with_only_columns(IpAsset.id).order_by(
+            IpAsset.filed_on.desc(), IpAsset.id.desc()
+        )
+    ).all()
+    return {"ids": list(ids), "total": len(ids)}
+
+
+def list_assets(
+    session: Session,
+    search: str = "",
+    stage: str = "",
+    ip_type: str = "",
+    company: str = "",
+    center: str = "",
+    owner: str = "",
+    agency: str = "",
+    page: int = 1,
+    page_size: int = 10,
+    asset_ids: list[int] | None = None,
+    legal_status: str = "",
+    date_field: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    stmt = _assets_stmt(
+        search, stage, ip_type, company, center, owner, agency,
+        legal_status, date_field, date_from, date_to,
+    )
+    if asset_ids is not None:
+        stmt = stmt.where(IpAsset.id.in_(asset_ids))
 
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = session.scalars(
@@ -243,15 +430,9 @@ def list_assets(
             "stages": settings_service.stage_names(session) or list(STAGE_ORDER),
             "types": settings_service.enabled_options(session, "ip_type")
             or ["发明专利", "实用新型", "外观设计", "软件著作权"],
-            "companies": [item for item in ("达利", "达峪", "誉依")],
+            "companies": settings_service.enabled_options(session, "company"),
             "owners": _owner_options(session),
-            "agencies": [
-                name
-                for (name,) in session.execute(
-                    select(IpAsset.agency).distinct().order_by(IpAsset.agency)
-                ).all()
-                if _valid_option(name)
-            ],
+            "agencies": settings_service.enabled_options(session, "agency"),
         },
     }
 
@@ -263,7 +444,9 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
     counts = _doc_counts(session)
     detail = _asset_brief(asset, counts.get(asset.id, 0))
     deadlines = session.scalars(
-        select(Deadline).where(Deadline.asset_id == asset.id).order_by(Deadline.due_on.asc())
+        select(Deadline)
+        .where(Deadline.asset_id == asset.id)
+        .order_by(Deadline.due_on.asc())
     ).all()
     tasks = session.scalars(
         select(Task).where(Task.asset_id == asset.id).order_by(Task.created_at.desc())
@@ -279,17 +462,26 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
         .order_by(Activity.created_at.desc())
         .limit(20)
     ).all()
-    detail["deadlines"] = [
-        {
-            "id": item.id,
-            "title": item.title,
-            "kind": item.kind,
-            "due_on": item.due_on,
-            "status": item.status,
-            "verified": item.verified,
-        }
-        for item in deadlines
-    ]
+    detail["deadlines"] = []
+    for item in deadlines:
+        days, label = _due_meta(item.due_on)
+        if item.status == "已完成":
+            label = "已完成"
+        detail["deadlines"].append(
+            {
+                "id": item.id,
+                "title": item.title,
+                "kind": item.kind,
+                "due_on": item.due_on,
+                "status": item.status,
+                "verified": item.verified,
+                "amount": float(item.amount or 0),
+                "note": item.note,
+                "days_left": days,
+                "due_label": label,
+                "overdue": item.status != "已完成" and days is not None and days < 0,
+            }
+        )
     fee = next(
         (d for d in deadlines if d.kind == "年费缴纳" and d.status != "已完成"), None
     ) or next((d for d in deadlines if d.kind == "年费缴纳"), None)
@@ -308,6 +500,11 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
         }
         for item in tasks
     ]
+    # 关联材料只统计可下载的有效文件：磁盘上没有对应文件的一律不展示，
+    # 避免"台账登记"式的幽灵条目出现在列表与文件数里
+    from app.core.config import settings
+
+    upload_root = (settings.upload_dir / str(asset.id)).resolve()
     detail["documents"] = [
         {
             "id": item.id,
@@ -318,6 +515,7 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
             "created_at": item.created_at,
         }
         for item in documents
+        if (upload_root / item.name).is_file()
     ]
     communications = session.scalars(
         select(CommunicationLog)
@@ -345,27 +543,39 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
             "id": item.id,
             "title": item.title,
             "detail": item.detail,
+            "operator": _activity_operator(item),
+            "category": activity_category(item.title),
             "created_at": item.created_at,
         }
         for item in activities
     ]
     next_task = next((task for task in tasks if task.status != "已完成"), None)
-    detail["next_action"] = (
-        {
+    # 没有未完成任务时，优先指向最紧急的未完成期限，而不是给一个与当前工作无关的阶段提示
+    pending_deadline = next((d for d in deadlines if d.status != "已完成"), None)
+    if next_task:
+        detail["next_action"] = {
             "title": next_task.title,
             "due_on": next_task.due_on,
             "assignee": next_task.assignee,
             "kind": next_task.kind,
         }
-        if next_task
-        else {
+    elif pending_deadline:
+        detail["next_action"] = {
+            "title": f"{pending_deadline.kind}：{pending_deadline.title}",
+            "due_on": pending_deadline.due_on,
+            "assignee": asset.owner,
+            "kind": pending_deadline.kind,
+        }
+    else:
+        detail["next_action"] = {
             "title": STAGE_HINTS.get(asset.stage, "跟进案件进展"),
             "due_on": asset.due_on,
             "assignee": asset.owner,
             "kind": asset.stage,
         }
+    template_nodes = settings_service.template_stage_flow(
+        session, asset.template_id, asset.stage
     )
-    template_nodes = settings_service.template_stage_flow(session, asset.template_id, asset.stage)
     if template_nodes:
         for item in template_nodes:
             item["stage"] = item["name"]
@@ -393,7 +603,12 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
 # 生命周期线路：抽象阶段（卡片）→ 细节节点（流程）
 # ---------------------------------------------------------------------------
 LIFECYCLE_NODES = [
-    {"name": "交底登记", "stage": "交底登记", "kind": "step", "hint": "确认技术方案与发明人信息"},
+    {
+        "name": "交底登记",
+        "stage": "交底登记",
+        "kind": "step",
+        "hint": "确认技术方案与发明人信息",
+    },
     {
         "name": "申请撰写",
         "stage": "申请撰写",
@@ -401,35 +616,73 @@ LIFECYCLE_NODES = [
         "hint": "撰写说明书、权利要求与附图",
         "chips": ["草拟", "代理准备"],
     },
-    {"name": "材料审核", "stage": "材料审核", "kind": "step", "hint": "核验文件完整性与形式要求"},
-    {"name": "申请提交", "stage": "申请提交", "kind": "step", "hint": "递交申请并留存回执"},
+    {
+        "name": "材料审核",
+        "stage": "材料审核",
+        "kind": "step",
+        "hint": "核验文件完整性与形式要求",
+    },
+    {
+        "name": "申请提交",
+        "stage": "申请提交",
+        "kind": "step",
+        "hint": "递交申请并留存回执",
+    },
     {"name": "已受理", "stage": "审查与结案", "kind": "step", "hint": "取得受理通知书"},
-    {"name": "审查中", "stage": "审查与结案", "kind": "step", "hint": "等待审查意见"},
-    {"name": "审查结论", "stage": "审查与结案", "kind": "gateway", "hint": "作出授权或驳回决定"},
-    {"name": "授权", "stage": "审查与结案", "kind": "step", "hint": "办理登记、缴费并归档"},
+    {
+        "name": "审查与答复",
+        "stage": "审查与结案",
+        "kind": "step",
+        "hint": "跟进审查意见，收到后及时答复",
+    },
+    {
+        "name": "审查结论",
+        "stage": "审查与结案",
+        "kind": "gateway",
+        "hint": "作出授权或驳回决定",
+    },
+    {
+        "name": "授权",
+        "stage": "审查与结案",
+        "kind": "step",
+        "hint": "办理登记、缴费并归档",
+    },
 ]
 
 LIFECYCLE_STAGES = [
     {"name": "交底登记", "hint": "收录技术交底，确认申请方向"},
-    {"name": "申请撰写", "hint": "撰写申请文件并完成递交前准备", "chips": ["草拟", "代理准备"]},
+    {
+        "name": "申请撰写",
+        "hint": "撰写申请文件并完成递交前准备",
+        "chips": ["草拟", "代理准备"],
+    },
     {"name": "材料审核", "hint": "核验申请文件完整性与形式要求"},
     {"name": "申请提交", "hint": "向主管机关递交申请并留存回执"},
     {
         "name": "审查与结案",
         "hint": "跟进审查结论并完成授权归档",
-        "chips": ["已受理", "审查中", "授权"],
+        "chips": ["已受理", "审查与答复", "授权"],
     },
 ]
 
 LIFECYCLE_LANES = [
     {"name": "申请准备", "nodes": ["交底登记", "申请撰写", "材料审核", "申请提交"]},
-    {"name": "审查与结案", "nodes": ["已受理", "审查中", "审查结论", "授权"]},
+    {"name": "审查与结案", "nodes": ["已受理", "审查与答复", "审查结论", "授权"]},
 ]
 
 # 工作流阶段 → 细节节点下标（用于定位「当前环节」与变更日期）
-STAGE_NODE_INDEX = {"草稿": 0, "撰写中": 1, "审核中": 2, "待提交": 3, "提交跟进": 4}
+STAGE_NODE_INDEX = {
+    "草稿": 0,
+    "撰写中": 1,
+    "审核中": 2,
+    "待提交": 3,
+    # 提交跟进 = 已递交、等官方回执，尚未取得受理通知书，落在「申请提交」环节。
+    "提交跟进": 3,
+    "已受理": 4,
+    "待答复": 5,
+}
 CLOSED_NODE_INDEX = {"已授权": 7, "已驳回": 6, "已失效": 6}
-CONCLUSION_RESULT = {"已授权": "授权", "已驳回": "驳回", "已失效": "失效"}
+CONCLUSION_RESULT = {"已授权": "授权", "已驳回": "驳回", "已失效": "终止"}
 
 
 def _node_dates(session: Session, asset_id: int) -> dict[int, str]:
@@ -448,7 +701,9 @@ def _node_dates(session: Session, asset_id: int) -> dict[int, str]:
     return dates
 
 
-def lifecycle_flow(session: Session, asset: IpAsset) -> tuple[list[dict], list[dict], list[dict]]:
+def lifecycle_flow(
+    session: Session, asset: IpAsset
+) -> tuple[list[dict], list[dict], list[dict]]:
     """返回 (细节节点, 抽象阶段, 泳道) 三层数据。"""
     stage = asset.stage or "草稿"
     last = CLOSED_NODE_INDEX.get(stage, STAGE_NODE_INDEX.get(stage, 0))
@@ -491,7 +746,9 @@ def lifecycle_flow(session: Session, asset: IpAsset) -> tuple[list[dict], list[d
         chips = []
         for label in meta.get("chips", []):
             matched = next((node for node in members if node["name"] == label), None)
-            chips.append({"label": label, "state": matched["state"] if matched else state})
+            chips.append(
+                {"label": label, "state": matched["state"] if matched else state}
+            )
         dates_in_group = [node["date"] for node in members if node["date"]]
         summary = f"审查结论：{result}" if meta["name"] == "审查与结案" else ""
         groups.append(
@@ -515,16 +772,24 @@ def lifecycle_flow(session: Session, asset: IpAsset) -> tuple[list[dict], list[d
 
 
 def lifecycle_condition(asset: IpAsset) -> dict:
-    """条件事件节点：仅在收到审查意见时触发（驳回即需答复）。"""
-    triggered = asset.stage == "已驳回"
+    """条件事件节点：进入「待答复」阶段即视为收到审查意见并触发；归档驳回案件保留追溯标记。"""
+    stage = asset.stage or ""
+    in_progress = stage == "待答复"
+    archived_rejected = stage == "已驳回"
     return {
         "index": "C1",
         "name": "待答复",
         "stage": "审查与结案",
         "kind": "condition",
         "hint": "收到审查意见或补正通知时触发",
-        "state": "待触发" if triggered else "未触发",
-        "note": "需答复或复审" if triggered else "本案无需答复",
+        "state": (
+            "当前环节" if in_progress else ("已触发" if archived_rejected else "未触发")
+        ),
+        "note": (
+            "需答复审查意见"
+            if in_progress
+            else ("曾需答复或复审" if archived_rejected else "本案无需答复")
+        ),
         "date": "",
     }
 
@@ -552,9 +817,14 @@ def _template_groups(nodes: list[dict]) -> list[dict]:
 def create_asset(session: Session, payload: AssetCreate) -> dict:
     year = date.today().year
     prefix = f"PAT-{year}-"
-    used = session.scalar(
-        select(func.count()).select_from(IpAsset).where(IpAsset.case_no.like(f"{prefix}%"))
-    ) or 0
+    used = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.case_no.like(f"{prefix}%"))
+        )
+        or 0
+    )
     case_no = f"{prefix}{used + 1:03d}"
     while session.scalar(select(IpAsset).where(IpAsset.case_no == case_no)):
         used += 1
@@ -562,7 +832,7 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
     template_id = payload.template_id
     if template_id is not None and session.get(WorkflowTemplate, template_id) is None:
         template_id = None
-    inventors = (payload.inventors or payload.first_inventor or "").strip()
+    inventors = normalize_inventors(payload.inventors or payload.first_inventor)
     first_inventor = (payload.first_inventor or "").strip() or _first_name(inventors)
     due_on = payload.due_on or payload.fee_due
     stage = payload.stage or "撰写中"
@@ -586,7 +856,12 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
         due_on=due_on,
         note=payload.note,
         stage=stage,
-        legal_status=settings_service.resolve_legal_status(session, stage, "待核实"),
+        # 法律状态与阶段解耦：显式指定优先，否则按阶段带出建议值
+        legal_status=(
+            _validate_legal_status(session, payload.legal_status)
+            if payload.legal_status
+            else settings_service.resolve_legal_status(session, stage, "未提交")
+        ),
         template_id=template_id,
     )
     session.add(asset)
@@ -610,6 +885,25 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
             detail=f"{payload.name} 已登记",
         )
     )
+    # 待办中心：新建案件触发规则引擎（含进入复核阶段的派发）
+    todo_service.sync_case_todos(
+        session,
+        asset.id,
+        "asset_created",
+        operator="",
+        context={"stage": asset.stage, "to_stage": asset.stage},
+    )
+    todo_service.sync_case_todos(
+        session,
+        asset.id,
+        "stage_changed",
+        operator="",
+        context={
+            "from_stage": "",
+            "to_stage": asset.stage,
+            "transition_due": asset.due_on,
+        },
+    )
     session.commit()
     return _asset_brief(asset)
 
@@ -618,6 +912,9 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
     asset = session.get(IpAsset, asset_id)
     if not asset:
         return None
+    # 记录变更前的值，供待办规则引擎判断负责人/期限同步
+    old_owner = asset.owner
+    old_due_on = asset.due_on
     changes: list[str] = []
     field_labels = {
         "name": "案件名称",
@@ -634,7 +931,16 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
         "rd_code": "RD 编号",
         "pledge_status": "质押状态",
         "template_id": "流程模板",
+        "legal_status": "法律状态",
     }
+
+    # 法律状态可独立修改，但值需在字典中（与阶段解耦）
+    if payload.legal_status is not None:
+        _validate_legal_status(session, payload.legal_status)
+
+    # 发明人统一规范为空格分隔，顿号/逗号等历史写法在此收口
+    if payload.inventors is not None:
+        payload.inventors = normalize_inventors(payload.inventors)
 
     for field in tuple(field_labels):
         new_val = getattr(payload, field)
@@ -644,7 +950,11 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
             changes.append(f"{label}：{old_val or '空'} → {new_val or '空'}")
             setattr(asset, field, new_val)
 
-    for date_field, label in (("filed_on", "申请日"), ("granted_on", "授权日"), ("due_on", "截止日")):
+    for date_field, label in (
+        ("filed_on", "申请日"),
+        ("granted_on", "授权日"),
+        ("due_on", "下一截止日期"),
+    ):
         new_val = getattr(payload, date_field)
         old_val = getattr(asset, date_field)
         if new_val is not None and old_val != new_val:
@@ -693,6 +1003,25 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
             )
         )
     asset.updated_at = utcnow()
+    # 手工改了截止日视为重新排期：清掉上一次的逾期处理标记，按新日期重新判断
+    if old_due_on != asset.due_on:
+        asset.overdue_action = ""
+        asset.overdue_note = ""
+        asset.overdue_handled_at = None
+        asset.overdue_handled_by = ""
+    changed_fields: list[str] = []
+    if old_owner != asset.owner:
+        changed_fields.append("owner")
+    if old_due_on != asset.due_on:
+        changed_fields.append("due_on")
+    if changed_fields:
+        todo_service.sync_case_todos(
+            session,
+            asset.id,
+            "asset_updated",
+            operator="",
+            context={"changed_fields": changed_fields},
+        )
     session.commit()
     return _asset_brief(asset)
 
@@ -745,9 +1074,15 @@ def workflow_context(session: Session, asset: IpAsset) -> dict:
     )
     current = stages.index(asset.stage) if asset.stage in stages else None
     is_closed = asset.stage in settings_service.CLOSED_STAGES
-    next_stage = stages[current + 1] if current is not None and current + 1 < len(stages) else ""
+    next_stage = (
+        stages[current + 1] if current is not None and current + 1 < len(stages) else ""
+    )
     prev_stage = stages[current - 1] if current is not None and current > 0 else ""
-    active = [name for name in stages if name not in settings_service.CLOSED_STAGES and name != "草稿"]
+    active = [
+        name
+        for name in stages
+        if name not in settings_service.CLOSED_STAGES and name != "草稿"
+    ]
     operator = policy["current_operator"]
     return {
         "template_id": asset.template_id,
@@ -758,6 +1093,12 @@ def workflow_context(session: Session, asset: IpAsset) -> dict:
         "close_stages": list(settings_service.CLOSED_STAGES),
         "current_stage": asset.stage,
         "current_status": asset.legal_status,
+        # 推进弹窗的「建议法律状态」默认值（可修改）
+        "next_legal_suggestion": (
+            settings_service.resolve_legal_status(session, next_stage, asset.legal_status)
+            if next_stage
+            else ""
+        ),
         "current_index": current,
         "next_stage": next_stage,
         "prev_stage": prev_stage,
@@ -847,18 +1188,30 @@ def _resolve_transition(
         if not is_closed:
             raise TransitionError("案件未归档，无需重新激活")
         active = [
-            name for name in stages if name not in settings_service.CLOSED_STAGES and name != "草稿"
+            name
+            for name in stages
+            if name not in settings_service.CLOSED_STAGES and name != "草稿"
         ]
         to_stage = target or (active[0] if active else "撰写中")
         if to_stage in settings_service.CLOSED_STAGES:
             raise TransitionError("重新激活的目标不能是归档阶段")
     elif action == "set_status":
-        raise TransitionError("法律状态由流程阶段自动决定，请改为变更流程阶段")
+        # 法律状态与阶段解耦：允许仅修改法律状态，不动阶段
+        if not (payload.legal_status or "").strip():
+            raise TransitionError("请选择目标法律状态")
+        to_stage = from_stage
     else:
         raise TransitionError("未知的流转动作")
 
-    # 法律状态唯一来源是流程阶段：按阶段映射推导，未配置映射时沿用当前状态
-    to_status = settings_service.resolve_legal_status(session, to_stage, from_status)
+    # 阶段与法律状态已解耦：显式指定法律状态优先；未指定时按阶段带出建议值，
+    # 未配置建议映射时沿用当前状态（不再强制覆盖）
+    if (payload.legal_status or "").strip():
+        try:
+            to_status = _validate_legal_status(session, payload.legal_status.strip())
+        except ValueError as exc:
+            raise TransitionError(str(exc)) from exc
+    else:
+        to_status = settings_service.resolve_legal_status(session, to_stage, from_status)
 
     if to_stage == from_stage and to_status == from_status:
         raise TransitionError("目标阶段与法律状态均与当前一致，无需变更")
@@ -927,6 +1280,7 @@ def apply_transition(
                 asset_id=asset.id,
                 title=f"状态流转 · {ACTION_LABELS.get('set_type', '指定类型')}",
                 detail=detail[:240],
+                operator=operator[:64],
             )
         )
         session.commit()
@@ -973,8 +1327,21 @@ def apply_transition(
             asset_id=asset.id,
             title=f"状态流转 · {ACTION_LABELS.get(payload.action, payload.action)}",
             detail=detail[:240],
+            operator=operator[:64],
         )
     )
+    if to_stage != from_stage:
+        todo_service.sync_case_todos(
+            session,
+            asset.id,
+            "stage_changed",
+            operator=operator,
+            context={
+                "from_stage": from_stage,
+                "to_stage": to_stage,
+                "transition_due": payload.due_on,
+            },
+        )
     session.commit()
     return get_asset(session, asset.id)
 
@@ -987,6 +1354,7 @@ def batch_transition(session: Session, payload: BatchTransitionCreate) -> dict:
         ip_type=payload.ip_type,
         operator=payload.operator,
         note=payload.note,
+        legal_status=payload.legal_status,
         due_on=payload.due_on,
         follow_up=payload.follow_up,
         contact=payload.contact,
@@ -1007,6 +1375,144 @@ def batch_transition(session: Session, payload: BatchTransitionCreate) -> dict:
             else:
                 failed.append({"asset_id": asset_id, "reason": str(exc)})
     return {"updated": updated, "skipped": skipped, "failed": failed}
+
+
+class OverdueError(Exception):
+    """逾期处理校验失败，消息直接返回给用户。"""
+
+
+def handle_overdue(
+    session: Session, asset_id: int, payload: OverdueHandle
+) -> dict | None:
+    """逾期案件处理闭环：延期 / 标记已处理 / 转失效 / 指派跟进。
+
+    每次处理都会写入案件动态（操作人、原因）并同步相关待办：
+    - 延期：改截止日并按既有规则同步未完成待办期限；
+    - 已处理：关闭该案件的逾期提醒待办；
+    - 转失效：流转到归档阶段并关闭全部待办；
+    - 指派跟进：更换负责人、同步待办并确保有一条指派给新负责人的逾期跟进待办。
+    """
+    asset = session.get(IpAsset, asset_id)
+    if asset is None:
+        return None
+    days, _, overdue = _overdue_meta(asset)
+    if asset.stage in settings_service.CLOSED_STAGES:
+        raise OverdueError("案件已归档，无需逾期处理")
+    if not overdue:
+        raise OverdueError("案件当前未逾期或已处理，无需再次处理")
+
+    operator = (payload.operator or "").strip()[:64]
+    note = (payload.note or "").strip()[:256]
+    action = payload.action
+    from_stage, from_status = asset.stage, asset.legal_status
+    now = utcnow()
+    detail_parts = [f"案件逾期 {abs(days or 0)} 天"]
+
+    if action == "延期":
+        new_due = payload.new_due_on
+        if new_due is None:
+            raise OverdueError("请选择延期后的截止日期")
+        if new_due <= date.today():
+            raise OverdueError("延期后的截止日期必须晚于今天")
+        if not note:
+            raise OverdueError("请填写延期原因")
+        old_due = asset.due_on
+        asset.due_on = new_due
+        detail_parts.append(f"延期：{old_due} → {new_due}")
+        if note:
+            detail_parts.append(f"原因：{note}")
+        # 同步该案件下原截止日对应的未完成期限，避免期限管理页仍停留在旧日期/逾期态
+        for item in session.scalars(
+            select(Deadline).where(
+                Deadline.asset_id == asset.id,
+                Deadline.status != "已完成",
+                Deadline.due_on == old_due,
+            )
+        ).all():
+            item.due_on = new_due
+    elif action == "已处理":
+        detail_parts.append("标记为已处理")
+        if note:
+            detail_parts.append(f"说明：{note}")
+        todo_service.close_overdue_todos(session, asset.id, operator=operator)
+    elif action == "转失效":
+        to_stage = "已失效"
+        to_status = settings_service.resolve_legal_status(session, to_stage, from_status)
+        asset.stage = to_stage
+        asset.legal_status = to_status
+        session.add(
+            AssetTransition(
+                asset_id=asset.id,
+                action="close",
+                from_stage=from_stage,
+                to_stage=to_stage,
+                from_status=from_status,
+                to_status=to_status,
+                operator=operator,
+                note=note or "逾期处理：转失效",
+            )
+        )
+        detail_parts.append(f"转失效：阶段 {from_stage} → {to_stage}")
+        if note:
+            detail_parts.append(f"原因：{note}")
+        todo_service.sync_case_todos(
+            session,
+            asset.id,
+            "stage_changed",
+            operator=operator,
+            context={"from_stage": from_stage, "to_stage": to_stage},
+        )
+        todo_service.close_overdue_todos(session, asset.id, operator=operator)
+    elif action == "指派跟进":
+        assignee = (payload.assignee or "").strip()[:64]
+        if not assignee:
+            raise OverdueError("请选择或填写跟进负责人")
+        old_owner = asset.owner
+        asset.owner = assignee
+        detail_parts.append(f"指派跟进：{old_owner or '未分配'} → {assignee}")
+        if note:
+            detail_parts.append(f"说明：{note}")
+        if old_owner != assignee:
+            todo_service.sync_case_todos(
+                session,
+                asset.id,
+                "asset_updated",
+                operator=operator,
+                context={"changed_fields": ["owner"]},
+            )
+        todo_service.assign_overdue_followup(
+            session, asset, assignee, operator=operator, note=note
+        )
+    else:  # pragma: no cover - schema 已限制
+        raise OverdueError("未知的逾期处理动作")
+
+    asset.overdue_action = action
+    asset.overdue_note = note
+    asset.overdue_handled_at = now
+    asset.overdue_handled_by = operator
+    asset.updated_at = now
+    if operator:
+        detail_parts.append(f"操作人：{operator}")
+    session.add(
+        Activity(
+            asset_id=asset.id,
+            title=f"逾期处理 · {action}",
+            detail="；".join(detail_parts)[:240],
+            operator=operator[:64],
+        )
+    )
+
+    if action == "延期":
+        # 截止日变化：同步未完成待办的期限（既有规则，按 due_on 刷新）
+        todo_service.sync_case_todos(
+            session,
+            asset.id,
+            "asset_updated",
+            operator=operator,
+            context={"changed_fields": ["due_on"]},
+        )
+    session.commit()
+    return get_asset(session, asset.id)
 
 
 def list_transitions(session: Session, asset_id: int, limit: int = 30) -> list[dict]:
@@ -1041,15 +1547,22 @@ def delete_asset(session: Session, asset_id: int) -> bool:
         return False
 
     # 先批量清理所有关联表（先用 bulk delete 刷 SQL 层，避免 ORM 延迟加载问题）
-    from app.models.ip import Activity, AssetTransition, Deadline, IpDocument, ReviewItem, Task
+    from app.models.ip import (
+        Activity,
+        AssetTransition,
+        Deadline,
+        IpDocument,
+        ReviewItem,
+        Task,
+    )
     from app.models.ai import Conversation
 
     session.query(AssetTransition).filter(AssetTransition.asset_id == asset_id).delete(
         synchronize_session=False
     )
-    session.query(CommunicationLog).filter(CommunicationLog.asset_id == asset_id).delete(
-        synchronize_session=False
-    )
+    session.query(CommunicationLog).filter(
+        CommunicationLog.asset_id == asset_id
+    ).delete(synchronize_session=False)
     session.query(IpDocument).filter(IpDocument.asset_id == asset_id).delete(
         synchronize_session=False
     )
@@ -1093,6 +1606,168 @@ def delete_asset(session: Session, asset_id: int) -> bool:
     return True
 
 
+ACTIVITY_CATEGORIES = ("案件", "流程", "待办", "期限", "系统")
+# 动态归类规则：按标题前缀匹配（顺序无关，前缀互不重叠），同时用于 Python 归类与 SQL 过滤。
+ACTIVITY_CATEGORY_PREFIXES: dict[str, tuple[str, ...]] = {
+    "流程": ("状态流转", "按流程校准", "记录驳回", "登记失效"),
+    "待办": ("生成待办", "派发复核", "关闭待办", "复核", "完成任务", "更新待办"),
+    "期限": (
+        "新增期限",
+        "更新期限",
+        "删除期限",
+        "期限办理",
+        "逾期处理",
+        "年费",
+    ),
+    "案件": (
+        "创建案件",
+        "更新案件",
+        "删除案件",
+        "导入台账",
+        "Excel 导入",
+        "更新申请进展",
+        "上传文档",
+        "删除文档",
+        "新增沟通",
+        "删除沟通",
+    ),
+}
+
+
+def activity_category(title: str) -> str:
+    """按标题把动态归入「案件 / 流程 / 待办 / 期限 / 系统」之一。"""
+    text = title or ""
+    for category, prefixes in ACTIVITY_CATEGORY_PREFIXES.items():
+        if any(text.startswith(prefix) for prefix in prefixes):
+            return category
+    return "系统"
+
+
+def _activity_operator(item: Activity) -> str:
+    operator = (item.operator or "").strip()
+    if not operator:
+        # 兼容旧记录：操作人此前只写在 detail 里（如「……；操作人：管理员」）
+        matched = re.search(r"操作人：([^；;]+)", item.detail or "")
+        if matched and matched.group(1).strip() not in ("", "未记录"):
+            operator = matched.group(1).strip()
+    return operator
+
+
+def _activity_item(item: Activity, asset_names: dict[int, str]) -> dict:
+    operator = _activity_operator(item)
+    return {
+        "id": item.id,
+        "title": item.title,
+        "detail": item.detail,
+        "asset_id": item.asset_id,
+        "asset_name": asset_names.get(item.asset_id, "") if item.asset_id else "",
+        "operator": operator,
+        "category": activity_category(item.title),
+        "source": "案件" if item.asset_id else "系统",
+        "created_at": item.created_at,
+    }
+
+
+def _activity_asset_names(session: Session, items: list[Activity]) -> dict[int, str]:
+    ids = {item.asset_id for item in items if item.asset_id}
+    if not ids:
+        return {}
+    return {
+        asset_id: name
+        for asset_id, name in session.execute(
+            select(IpAsset.id, IpAsset.name).where(IpAsset.id.in_(ids))
+        ).all()
+    }
+
+
+def list_activities(
+    session: Session,
+    *,
+    category: str = "",
+    keyword: str = "",
+    asset_id: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """全部动态（跨全部案件）分页查询，支持分类、关键词、案件与日期过滤。"""
+    conditions = []
+    if asset_id:
+        conditions.append(Activity.asset_id == asset_id)
+    if keyword and keyword.strip():
+        like = f"%{keyword.strip()}%"
+        conditions.append(
+            or_(
+                Activity.title.like(like),
+                Activity.detail.like(like),
+                Activity.operator.like(like),
+            )
+        )
+    if date_from:
+        conditions.append(
+            Activity.created_at >= datetime.combine(date_from, datetime.min.time())
+        )
+    if date_to:
+        conditions.append(
+            Activity.created_at
+            < datetime.combine(date_to + timedelta(days=1), datetime.min.time())
+        )
+
+    # 分类统计（受除分类外的其它筛选条件影响，便于切换标签时看到数量）
+    counts_rows = session.execute(
+        select(Activity.title).where(*conditions)
+    ).all()
+    category_counts = {name: 0 for name in ACTIVITY_CATEGORIES}
+    for (title,) in counts_rows:
+        category_counts[activity_category(title)] += 1
+
+    query_conditions = list(conditions)
+    if category and category in ACTIVITY_CATEGORY_PREFIXES:
+        query_conditions.append(
+            or_(
+                *[
+                    Activity.title.like(f"{prefix}%")
+                    for prefix in ACTIVITY_CATEGORY_PREFIXES[category]
+                ]
+            )
+        )
+    elif category == "系统":
+        query_conditions.append(
+            ~or_(
+                *[
+                    Activity.title.like(f"{prefix}%")
+                    for prefixes in ACTIVITY_CATEGORY_PREFIXES.values()
+                    for prefix in prefixes
+                ]
+            )
+        )
+
+    total = session.scalar(
+        select(func.count()).select_from(Activity).where(*query_conditions)
+    ) or 0
+    page = max(1, page)
+    page_size = min(max(1, page_size), 100)
+    rows = session.scalars(
+        select(Activity)
+        .where(*query_conditions)
+        .order_by(Activity.created_at.desc(), Activity.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    names = _activity_asset_names(session, rows)
+    return {
+        "items": [_activity_item(item, names) for item in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "categories": [
+            {"name": name, "count": category_counts[name]}
+            for name in ACTIVITY_CATEGORIES
+        ],
+    }
+
+
 def dashboard(session: Session) -> dict:
     today = date.today()
     week_end = today + timedelta(days=7)
@@ -1105,20 +1780,26 @@ def dashboard(session: Session) -> dict:
     ]
     fee_rule = settings_service.get_annual_fee_rule(session)
 
-    active = session.scalar(
-        select(func.count())
-        .select_from(IpAsset)
-        .where(IpAsset.stage.in_(active_stage_names))
-    ) or 0
-    week_due = session.scalar(
-        select(func.count())
-        .select_from(Deadline)
-        .where(
-            Deadline.status != "已完成",
-            Deadline.due_on >= today,
-            Deadline.due_on <= week_end,
+    active = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.stage.in_(active_stage_names))
         )
-    ) or 0
+        or 0
+    )
+    week_due = (
+        session.scalar(
+            select(func.count())
+            .select_from(Deadline)
+            .where(
+                Deadline.status != "已完成",
+                Deadline.due_on >= today,
+                Deadline.due_on <= week_end,
+            )
+        )
+        or 0
+    )
 
     stage_rows = session.execute(
         select(IpAsset.stage, func.count()).group_by(IpAsset.stage)
@@ -1135,19 +1816,75 @@ def dashboard(session: Session) -> dict:
 
     total_assets = sum(stage_counts.values())
 
-    # 资产生命周期（饼图）
-    active_count = sum(stage_counts.get(stage, 0) for stage in active_stage_names)
-    closed_tones = ("blue", "red", "gray")
-    status_distribution = [{"name": "进行中", "value": active_count, "tone": "green"}]
-    status_distribution.extend(
-        {
-            "name": name,
-            "value": stage_counts.get(name, 0),
-            "tone": closed_tones[index] if index < len(closed_tones) else "gray",
-        }
-        for index, name in enumerate(closed_stage_names)
+    # 资产生命周期（饼图）：分组口径、名称、颜色与显示开关均来自系统设置（lifecycle_chart）。
+    chart = settings_service.get_lifecycle_chart(session)
+    closed_set = set(closed_stage_names)
+    phase_tones = {
+        "internal": "beige",
+        "follow": "blue",
+        "official": "cyan",
+        "granted": "blue",
+        "rejected": "red",
+        "expired": "gray",
+    }
+    assigned_stages = {
+        stage for group in chart["groups"] for stage in group.get("stages", [])
+    }
+    status_distribution: list[dict] = []
+    for group in chart["groups"]:
+        if not group.get("visible", True):
+            continue
+        stages = [stage for stage in group.get("stages", []) if stage not in closed_set]
+        phase_value = sum(stage_counts.get(stage, 0) for stage in stages)
+        if phase_value > 0:
+            status_distribution.append(
+                {
+                    "key": group.get("key", ""),
+                    "name": group["name"],
+                    "value": phase_value,
+                    "color": group.get("color", ""),
+                    "tone": phase_tones.get(group.get("key", ""), "gray"),
+                    # 悬浮说明 = 该分组包含的阶段名列表
+                    "hint": "、".join(stages),
+                }
+            )
+    # 兜底：未归入任何（含已隐藏）分组的进行中阶段单独列出，避免漏计
+    stage_order = {name: index for index, name in enumerate(settings_service.stage_names(session))}
+    other_stages = sorted(
+        (
+            stage
+            for stage in stage_counts
+            if stage and stage not in closed_set and stage not in assigned_stages
+        ),
+        key=lambda stage: stage_order.get(stage, len(stage_order)),
     )
-    status_distribution = [item for item in status_distribution if item["value"] > 0]
+    other_value = sum(stage_counts[stage] for stage in other_stages)
+    if other_value > 0:
+        status_distribution.append(
+            {
+                "key": settings_service.LIFECYCLE_OTHER["key"],
+                "name": settings_service.LIFECYCLE_OTHER["name"],
+                "value": other_value,
+                "color": settings_service.LIFECYCLE_OTHER["color"],
+                "tone": "violet",
+                "hint": "、".join(other_stages),
+            }
+        )
+    closed_counts = {name: stage_counts.get(name, 0) for name in closed_stage_names}
+    for item in chart["closed"]:
+        if not item.get("visible", True):
+            continue
+        closed_value = closed_counts.get(item["name"], 0)
+        if closed_value > 0:
+            status_distribution.append(
+                {
+                    "key": item.get("key", ""),
+                    "name": item["name"],
+                    "value": closed_value,
+                    "color": item.get("color", ""),
+                    "tone": phase_tones.get(item.get("key", ""), "gray"),
+                }
+            )
 
     # 知识产权类别分布（进度条）：类别与顺序来自系统设置字典
     type_order = tuple(settings_service.enabled_options(session, "ip_type")) or (
@@ -1187,26 +1924,38 @@ def dashboard(session: Session) -> dict:
     )
     month_end = next_month - timedelta(days=1)
 
-    year_filed = session.scalar(
-        select(func.count())
-        .select_from(IpAsset)
-        .where(IpAsset.filed_on >= year_start, IpAsset.filed_on <= year_end)
-    ) or 0
-    year_granted = session.scalar(
-        select(func.count())
-        .select_from(IpAsset)
-        .where(IpAsset.granted_on >= year_start, IpAsset.granted_on <= year_end)
-    ) or 0
-    month_filed = session.scalar(
-        select(func.count())
-        .select_from(IpAsset)
-        .where(IpAsset.filed_on >= month_start, IpAsset.filed_on <= month_end)
-    ) or 0
-    month_granted = session.scalar(
-        select(func.count())
-        .select_from(IpAsset)
-        .where(IpAsset.granted_on >= month_start, IpAsset.granted_on <= month_end)
-    ) or 0
+    year_filed = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.filed_on >= year_start, IpAsset.filed_on <= year_end)
+        )
+        or 0
+    )
+    year_granted = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.granted_on >= year_start, IpAsset.granted_on <= year_end)
+        )
+        or 0
+    )
+    month_filed = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.filed_on >= month_start, IpAsset.filed_on <= month_end)
+        )
+        or 0
+    )
+    month_granted = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.granted_on >= month_start, IpAsset.granted_on <= month_end)
+        )
+        or 0
+    )
 
     grant_rates = {
         "overall": _rate(granted_total, total_assets),
@@ -1223,9 +1972,12 @@ def dashboard(session: Session) -> dict:
     }
 
     # 未完成待办
-    open_todos = session.scalar(
-        select(func.count()).select_from(Task).where(Task.status != "已完成")
-    ) or 0
+    open_todos = (
+        session.scalar(
+            select(func.count()).select_from(Task).where(Task.status != "已完成")
+        )
+        or 0
+    )
     priority_tasks = session.scalars(
         select(Task)
         .where(Task.status != "已完成")
@@ -1236,16 +1988,19 @@ def dashboard(session: Session) -> dict:
         )
         .limit(5)
     ).all()
-    task_asset_name = {
-        asset_id: name
-        for asset_id, name in session.execute(select(IpAsset.id, IpAsset.name)).all()
+    task_asset_info = {
+        asset_id: (name, stage)
+        for asset_id, name, stage in session.execute(
+            select(IpAsset.id, IpAsset.name, IpAsset.stage)
+        ).all()
     }
     priority_tasks_payload = [
         {
             "id": item.id,
             "asset_id": item.asset_id,
             "title": item.title,
-            "asset_name": task_asset_name.get(item.asset_id or 0, ""),
+            "asset_name": (task_asset_info.get(item.asset_id or 0) or ("", ""))[0],
+            "asset_stage": (task_asset_info.get(item.asset_id or 0) or ("", ""))[1],
             "assignee": item.assignee,
             "due_on": item.due_on,
             "status": item.status,
@@ -1353,22 +2108,13 @@ def dashboard(session: Session) -> dict:
     expired = stage_counts.get("已失效", 0)
 
     activities = session.scalars(
-        select(Activity).order_by(Activity.created_at.desc()).limit(6)
+        select(Activity)
+        .order_by(Activity.created_at.desc(), Activity.id.desc())
+        .limit(5)
     ).all()
-    activity_asset = {
-        asset_id: name
-        for asset_id, name in session.execute(select(IpAsset.id, IpAsset.name)).all()
-    }
-    activity_payload = [
-        {
-            "id": item.id,
-            "title": item.title,
-            "detail": item.detail,
-            "asset_name": activity_asset.get(item.asset_id, ""),
-            "created_at": item.created_at,
-        }
-        for item in activities
-    ]
+    activity_asset = _activity_asset_names(session, list(activities))
+    activity_payload = [_activity_item(item, activity_asset) for item in activities]
+    activity_total = session.scalar(select(func.count()).select_from(Activity)) or 0
 
     return {
         "metrics": [
@@ -1406,9 +2152,12 @@ def dashboard(session: Session) -> dict:
         "expired_count": expired,
         "annual_fees": annual_fees,
         "priority_tasks": priority_tasks_payload,
-        "recent_assets": [_asset_brief(item, counts.get(item.id, 0)) for item in recent_assets],
+        "recent_assets": [
+            _asset_brief(item, counts.get(item.id, 0)) for item in recent_assets
+        ],
         "upcoming_deadlines": upcoming_payload,
         "recent_activities": activity_payload,
+        "activity_total": activity_total,
         "total_assets": total_assets,
     }
 
@@ -1417,7 +2166,11 @@ def workflow_board(session: Session) -> dict:
     today = date.today()
     counts = _doc_counts(session)
     board_stages = settings_service.active_stages(session) or list(ACTIVE_STAGES)
-    closed_names = settings_service.closed_stages(session) or ["已授权", "已驳回", "已失效"]
+    closed_names = settings_service.closed_stages(session) or [
+        "已授权",
+        "已驳回",
+        "已失效",
+    ]
     stage_hint_map = settings_service.stage_hints(session)
     columns = []
     for stage in board_stages:
@@ -1427,9 +2180,12 @@ def workflow_board(session: Session) -> dict:
             .order_by(IpAsset.updated_at.desc())
             .limit(4)
         ).all()
-        total = session.scalar(
-            select(func.count()).select_from(IpAsset).where(IpAsset.stage == stage)
-        ) or 0
+        total = (
+            session.scalar(
+                select(func.count()).select_from(IpAsset).where(IpAsset.stage == stage)
+            )
+            or 0
+        )
         latest = {}
         if rows:
             activity_rows = session.execute(
@@ -1460,7 +2216,9 @@ def workflow_board(session: Session) -> dict:
             {
                 "stage": stage,
                 "count": session.scalar(
-                    select(func.count()).select_from(IpAsset).where(IpAsset.stage == stage)
+                    select(func.count())
+                    .select_from(IpAsset)
+                    .where(IpAsset.stage == stage)
                 )
                 or 0,
             }
@@ -1494,7 +2252,10 @@ def workflow_board(session: Session) -> dict:
                     .select_from(Task)
                     .where(
                         Task.status == "已完成",
-                        Task.created_at >= datetime.combine(today - timedelta(days=7), datetime.min.time()),
+                        Task.created_at
+                        >= datetime.combine(
+                            today - timedelta(days=7), datetime.min.time()
+                        ),
                     )
                 )
                 or 0,
@@ -1505,7 +2266,10 @@ def workflow_board(session: Session) -> dict:
                 "value": session.scalar(
                     select(func.count())
                     .select_from(Deadline)
-                    .where(Deadline.due_on <= today + timedelta(days=7), Deadline.status != "已完成")
+                    .where(
+                        Deadline.due_on <= today + timedelta(days=7),
+                        Deadline.status != "已完成",
+                    )
                 )
                 or 0,
                 "hint": "及时处理临近期限",
@@ -1519,37 +2283,63 @@ def deadline_page(session: Session, scope: str = "all") -> dict:
     week_end = today + timedelta(days=7)
     month_start = today.replace(day=1)
 
-    base = select(Deadline).where(Deadline.status != "已完成")
     if scope == "week":
-        base = base.where(Deadline.due_on >= today, Deadline.due_on <= week_end)
+        base = select(Deadline).where(
+            Deadline.status != "已完成", Deadline.due_on >= today, Deadline.due_on <= week_end
+        )
     elif scope == "attention":
-        base = base.where(Deadline.due_on <= week_end)
+        base = select(Deadline).where(Deadline.status != "已完成", Deadline.due_on <= week_end)
     elif scope == "done":
         base = select(Deadline).where(Deadline.status == "已完成")
-    rows = session.scalars(base.order_by(Deadline.due_on.asc()).limit(60)).all()
+    else:
+        # 全部期限：未完成在前（按截止日升序），已完成不消失、排在其后（最近办完的在前）
+        base = select(Deadline)
+    done_flag = case((Deadline.status == "已完成", 1), else_=0)
+    if scope == "done":
+        rows = session.scalars(
+            base.order_by(Deadline.due_on.desc()).limit(60)
+        ).all()
+    else:
+        rows = session.scalars(
+            base.order_by(done_flag.asc(), Deadline.due_on.asc()).limit(60)
+        ).all()
 
-    pending = session.scalar(
-        select(func.count()).select_from(Deadline).where(Deadline.status != "已完成")
-    ) or 0
-    week_count = session.scalar(
-        select(func.count())
-        .select_from(Deadline)
-        .where(
-            Deadline.status != "已完成",
-            Deadline.due_on >= today,
-            Deadline.due_on <= week_end,
+    pending = (
+        session.scalar(
+            select(func.count())
+            .select_from(Deadline)
+            .where(Deadline.status != "已完成")
         )
-    ) or 0
-    attention = session.scalar(
-        select(func.count())
-        .select_from(Deadline)
-        .where(Deadline.status != "已完成", Deadline.due_on <= week_end)
-    ) or 0
-    done_month = session.scalar(
-        select(func.count())
-        .select_from(Deadline)
-        .where(Deadline.status == "已完成", Deadline.due_on >= month_start)
-    ) or 0
+        or 0
+    )
+    week_count = (
+        session.scalar(
+            select(func.count())
+            .select_from(Deadline)
+            .where(
+                Deadline.status != "已完成",
+                Deadline.due_on >= today,
+                Deadline.due_on <= week_end,
+            )
+        )
+        or 0
+    )
+    attention = (
+        session.scalar(
+            select(func.count())
+            .select_from(Deadline)
+            .where(Deadline.status != "已完成", Deadline.due_on <= week_end)
+        )
+        or 0
+    )
+    done_month = (
+        session.scalar(
+            select(func.count())
+            .select_from(Deadline)
+            .where(Deadline.status == "已完成", Deadline.due_on >= month_start)
+        )
+        or 0
+    )
 
     asset_info = {
         asset_id: (name, case_no, owner)
@@ -1561,6 +2351,9 @@ def deadline_page(session: Session, scope: str = "all") -> dict:
     for item in rows:
         name, case_no, owner = asset_info.get(item.asset_id, ("", "", ""))
         days, label = _due_meta(item.due_on)
+        if item.status == "已完成":
+            label = "已完成"
+        overdue = item.status != "已完成" and days is not None and days < 0
         items.append(
             {
                 "id": item.id,
@@ -1575,6 +2368,10 @@ def deadline_page(session: Session, scope: str = "all") -> dict:
                 "due_label": label,
                 "status": item.status,
                 "verified": item.verified,
+                "amount": item.amount,
+                "note": item.note,
+                "overdue": overdue,
+                "overdue_days": abs(days) if overdue and days is not None else 0,
             }
         )
     return {
@@ -1606,7 +2403,9 @@ def ensure_business_roles(session: Session) -> None:
     added = False
     for name, desc, kind in BUILTIN_ROLES:
         if name not in existing:
-            session.add(BusinessRole(name=name, desc=desc, kind=kind, active=True, builtin=True))
+            session.add(
+                BusinessRole(name=name, desc=desc, kind=kind, active=True, builtin=True)
+            )
             added = True
     if added:
         session.commit()
@@ -1615,7 +2414,9 @@ def ensure_business_roles(session: Session) -> None:
 def role_dict(session: Session) -> list[dict]:
     ensure_business_roles(session)
     roles = session.scalars(select(BusinessRole).order_by(BusinessRole.id.asc())).all()
-    member_rows = session.scalars(select(BusinessRoleMember).order_by(BusinessRoleMember.id.asc())).all()
+    member_rows = session.scalars(
+        select(BusinessRoleMember).order_by(BusinessRoleMember.id.asc())
+    ).all()
     member_by_role: dict[int, list[dict]] = {}
     for member in member_rows:
         member_by_role.setdefault(member.role_id, []).append(
@@ -1647,12 +2448,21 @@ def _split_names(raw: str) -> list[str]:
 
 
 def _user_role_label(role: str) -> str:
-    return "admin" if role == "admin" else "viewer"
+    if role == "admin":
+        return "admin"
+    if role == "operator":
+        return "operator"
+    if role == "auditor":
+        return "auditor"
+    return "viewer"
 
 
-def _member_dict(user: User, workload: dict[str, int]) -> dict:
+def _member_dict(session: Session, user: User, workload: dict[str, int]) -> dict:
     """成员信息统一以登录账号（users 表）为真实来源。"""
+    from app.services import auth_service, permission_service
+
     roles = _split_names(user.business_roles)
+    perm = permission_service.user_permission_payload(session, user)
     return {
         "id": user.id,
         "username": user.username,
@@ -1664,7 +2474,31 @@ def _member_dict(user: User, workload: dict[str, int]) -> dict:
         "active": user.active,
         "workload": workload.get(user.display_name, 0),
         "last_active": None,
+        "permission_mode": perm["mode"],
+        "permissions_custom": perm["custom"],
+        "permissions_effective": perm["effective"],
+        "must_change_password": bool(getattr(user, "must_change_password", False)),
+        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+        "last_login_ip": getattr(user, "last_login_ip", "") or "",
+        "active_sessions": auth_service.count_active_sessions(session, user.id),
+        "dingtalk_bound": bool(getattr(user, "dingtalk_union_id", None)),
+        "dingtalk_nick": getattr(user, "dingtalk_nick", "") or "",
+        "temp_password_expires_at": (
+            user.temp_password_expires_at.isoformat()
+            if getattr(user, "temp_password_expires_at", None)
+            else None
+        ),
     }
+
+
+def _other_active_admin_exists(session: Session, exclude_id: int) -> bool:
+    """除指定成员外，是否仍有启用状态的管理员。"""
+    count = session.scalar(
+        select(func.count())
+        .select_from(User)
+        .where(User.role == "admin", User.active.is_(True), User.id != exclude_id)
+    )
+    return bool(count)
 
 
 def team_page(session: Session, request=None) -> dict:
@@ -1684,13 +2518,20 @@ def team_page(session: Session, request=None) -> dict:
         .group_by(IpAsset.owner)
     ).all()
     workload = {name: count for name, count in workload_rows}
-    total_active = session.scalar(
-        select(func.count()).select_from(IpAsset).where(IpAsset.stage.in_(ACTIVE_STAGES))
-    ) or 0
+    total_active = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.stage.in_(ACTIVE_STAGES))
+        )
+        or 0
+    )
     policy = settings_service.get_workflow_policy(session)
     admins = sorted(m.display_name for m in members if m.active and m.role == "admin")
     if admins != (policy.get("admins") or []):
-        policy = settings_service.update_workflow_policy(session, {**policy, "admins": admins})
+        policy = settings_service.update_workflow_policy(
+            session, {**policy, "admins": admins}
+        )
 
     # current_operator = 登录用户的 display_name；无登录态则为空
     operator = ""
@@ -1702,10 +2543,16 @@ def team_page(session: Session, request=None) -> dict:
         except Exception:
             operator = ""
 
-    payloads = [_member_dict(member, workload) for member in members]
+    from app.services import permission_service
+
+    payloads = [_member_dict(session, member, workload) for member in members]
     return {
         "metrics": [
-            {"label": "系统成员", "value": sum(1 for m in members if m.active), "hint": "可登录并操作系统"},
+            {
+                "label": "系统成员",
+                "value": sum(1 for m in members if m.active),
+                "hint": "可登录并操作系统",
+            },
             {"label": "业务角色", "value": len(roles), "hint": "内部岗位与外部对接"},
             {"label": "管理员", "value": len(admins), "hint": "可变更流程与权限"},
             {"label": "进行中案件", "value": total_active, "hint": "按负责人统计"},
@@ -1714,13 +2561,49 @@ def team_page(session: Session, request=None) -> dict:
         "roles": roles,
         "distribution": [
             {"name": item["name"], "count": item["workload"]}
-            for item in sorted(payloads, key=lambda item: item["workload"], reverse=True)
+            for item in sorted(
+                payloads, key=lambda item: item["workload"], reverse=True
+            )
         ],
         "policy": {
             "admins": admins,
             "current_operator": policy.get("current_operator", ""),
         },
+        "permission_feature_catalog": permission_service.FEATURES,
+        "permission_defaults": permission_service.get_default_permissions(session),
+        "permission_templates": permission_service.get_templates(session),
     }
+
+
+def dispatch_review(session: Session, asset: IpAsset) -> bool:
+    """案件进入待复核阶段时派发一条复核事项；已有未处理事项时不重复派发。"""
+    template = REVIEW_TEMPLATES.get(asset.stage)
+    if template is None or asset.id is None:
+        return False
+    pending = session.scalar(
+        select(ReviewItem.id).where(
+            ReviewItem.asset_id == asset.id, ReviewItem.status == "待复核"
+        )
+    )
+    if pending:
+        return False
+    title, checklist = template
+    session.add(
+        ReviewItem(
+            asset_id=asset.id,
+            title=title,
+            status="待复核",
+            checklist=json.dumps(checklist, ensure_ascii=False),
+        )
+    )
+    session.add(
+        Activity(
+            asset_id=asset.id,
+            title="派发复核事项",
+            detail=f"阶段「{asset.stage}」自动派发：{title}",
+        )
+    )
+    return True
 
 
 def review_page(session: Session, status: str = "待复核") -> dict:
@@ -1769,39 +2652,55 @@ def review_page(session: Session, status: str = "待复核") -> dict:
                 "document_count": document_count,
             }
         )
-    pending = session.scalar(
-        select(func.count()).select_from(ReviewItem).where(ReviewItem.status == "待复核")
-    ) or 0
-    approved = session.scalar(
-        select(func.count()).select_from(ReviewItem).where(ReviewItem.status == "通过复核")
-    ) or 0
-    returned = session.scalar(
-        select(func.count()).select_from(ReviewItem).where(ReviewItem.status == "退回修改")
-    ) or 0
-    return {"items": items, "counts": {"pending": pending, "approved": approved, "returned": returned}}
+    pending = (
+        session.scalar(
+            select(func.count())
+            .select_from(ReviewItem)
+            .where(ReviewItem.status == "待复核")
+        )
+        or 0
+    )
+    approved = (
+        session.scalar(
+            select(func.count())
+            .select_from(ReviewItem)
+            .where(ReviewItem.status == "通过复核")
+        )
+        or 0
+    )
+    returned = (
+        session.scalar(
+            select(func.count())
+            .select_from(ReviewItem)
+            .where(ReviewItem.status == "退回修改")
+        )
+        or 0
+    )
+    return {
+        "items": items,
+        "counts": {"pending": pending, "approved": approved, "returned": returned},
+    }
 
 
-def decide_review(session: Session, review_id: int, decision: str, note: str) -> dict | None:
+def decide_review(
+    session: Session, review_id: int, decision: str, note: str
+) -> dict | None:
+    """兼容旧入口：按 review_id 决策，内部转发到待办中心决策闭环。"""
     item = session.get(ReviewItem, review_id)
     if not item:
         return None
-    item.status = decision
-    item.note = note
-    item.decided_at = utcnow()
-    asset = session.get(IpAsset, item.asset_id)
-    if asset:
-        session.add(
-            Activity(
-                asset_id=asset.id,
-                title=f"复核{decision}",
-                detail=note or f"{item.title} {decision}",
+    todo_id = item.todo_id
+    if todo_id is None:
+        # 存量未回填的复核记录：按幂等键兜底找关联待办
+        task = session.scalar(
+            select(Task).where(
+                Task.source_type == "review", Task.source_id == review_id
             )
         )
-        if decision == "通过复核" and asset.stage in ("审核中", "待提交"):
-            asset.stage = "待提交" if asset.stage == "审核中" else "提交跟进"
-            asset.updated_at = utcnow()
-    session.commit()
-    return {"id": item.id, "status": item.status}
+        todo_id = task.id if task else None
+    if todo_id is None:
+        return None
+    return todo_service.decide_review(session, todo_id, decision, note)
 
 
 def task_page(session: Session, status: str = "") -> dict:
@@ -1881,6 +2780,50 @@ def update_task(session: Session, task_id: int, status: str) -> dict | None:
     return {"id": task.id, "status": task.status}
 
 
+def _deadline_item(deadline: Deadline, asset: IpAsset | None) -> dict:
+    days, label = _due_meta(deadline.due_on)
+    if deadline.status == "已完成":
+        label = "已完成"
+    overdue = deadline.status != "已完成" and days is not None and days < 0
+    return {
+        "id": deadline.id,
+        "asset_id": deadline.asset_id,
+        "asset_name": asset.name if asset else "",
+        "case_no": asset.case_no if asset else "",
+        "owner": asset.owner if asset else "",
+        "title": deadline.title,
+        "kind": deadline.kind,
+        "due_on": deadline.due_on,
+        "days_left": days,
+        "due_label": label,
+        "status": deadline.status,
+        "verified": deadline.verified,
+        "amount": deadline.amount,
+        "note": deadline.note,
+        "overdue": overdue,
+        "overdue_days": abs(days) if overdue and days is not None else 0,
+    }
+
+
+def _earliest_pending_deadline_due(
+    session: Session, asset_id: int, *, exclude_id: int | None = None
+) -> date | None:
+    stmt = select(func.min(Deadline.due_on)).where(
+        Deadline.asset_id == asset_id, Deadline.status != "已完成"
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Deadline.id != exclude_id)
+    return session.scalar(stmt)
+
+
+def _mark_asset_rescheduled(asset: IpAsset) -> None:
+    """截止日变化视为重新排期：清掉上一次的逾期处理标记，按新日期重新判断。"""
+    asset.overdue_action = ""
+    asset.overdue_note = ""
+    asset.overdue_handled_at = None
+    asset.overdue_handled_by = ""
+
+
 def create_deadline(session: Session, payload: DeadlineCreate) -> dict | None:
     """新增期限：案件不存在返回 None；成功时同步案件的最近截止日期并记录活动。"""
     asset = session.get(IpAsset, payload.asset_id)
@@ -1899,7 +2842,6 @@ def create_deadline(session: Session, payload: DeadlineCreate) -> dict | None:
     session.add(deadline)
     if asset.due_on is None or payload.due_on < asset.due_on:
         asset.due_on = payload.due_on
-    days, label = _due_meta(deadline.due_on)
     session.add(
         Activity(
             asset_id=asset.id,
@@ -1907,28 +2849,369 @@ def create_deadline(session: Session, payload: DeadlineCreate) -> dict | None:
             detail=f"{deadline.kind}：{deadline.title}（{deadline.due_on.isoformat()}）",
         )
     )
+    session.flush()
+    todo_service.sync_case_todos(
+        session,
+        asset.id,
+        "deadline_changed",
+        operator="",
+        context={
+            "deadline_id": deadline.id,
+            "deadline": deadline,
+            "due": deadline.due_on,
+            "verified": deadline.verified,
+        },
+    )
     session.commit()
-    return {
-        "id": deadline.id,
-        "asset_id": deadline.asset_id,
-        "asset_name": asset.name,
-        "case_no": asset.case_no,
-        "owner": asset.owner,
-        "title": deadline.title,
-        "kind": deadline.kind,
-        "due_on": deadline.due_on,
-        "days_left": days,
-        "due_label": label,
-        "status": deadline.status,
-        "verified": deadline.verified,
-    }
+    return _deadline_item(deadline, asset)
+
+
+def update_deadline(
+    session: Session, deadline_id: int, payload: DeadlineUpdate
+) -> dict | None:
+    """编辑期限：同步案件的最近截止日、期限提醒待办与案件动态。"""
+    deadline = session.get(Deadline, deadline_id)
+    if deadline is None:
+        return None
+    asset = session.get(IpAsset, deadline.asset_id)
+    old_due, old_status = deadline.due_on, deadline.status
+    old_asset_due = asset.due_on if asset else None
+    changes: list[str] = []
+    if payload.title is not None and payload.title.strip() != deadline.title:
+        old_title = deadline.title
+        deadline.title = payload.title.strip()
+        changes.append(f"标题：{old_title} → {deadline.title}")
+    if (
+        payload.kind is not None
+        and payload.kind.strip()
+        and payload.kind.strip() != deadline.kind
+    ):
+        old_kind = deadline.kind
+        deadline.kind = payload.kind.strip()
+        changes.append(f"类型：{old_kind} → {deadline.kind}")
+    if payload.due_on is not None and payload.due_on != deadline.due_on:
+        changes.append(f"截止日：{deadline.due_on} → {payload.due_on}")
+        deadline.due_on = payload.due_on
+    if payload.status is not None and payload.status != deadline.status:
+        changes.append(f"状态：{deadline.status} → {payload.status}")
+        deadline.status = payload.status
+    if payload.amount is not None and payload.amount != deadline.amount:
+        changes.append(f"预计金额：{deadline.amount:g} → {payload.amount:g}")
+        deadline.amount = payload.amount
+    if payload.note is not None and payload.note.strip() != deadline.note:
+        deadline.note = payload.note.strip()
+        changes.append("备注已更新")
+    if not changes:
+        return _deadline_item(deadline, asset)
+
+    operator = (payload.operator or "").strip()[:64]
+    session.flush()
+
+    asset_due_changed = False
+    if asset is not None:
+        if old_asset_due is None or old_asset_due == old_due:
+            # 案件截止日本来就跟着这条期限走：按剩余未完成期限重算最近截止日
+            asset.due_on = _earliest_pending_deadline_due(session, asset.id)
+        elif deadline.status != "已完成" and deadline.due_on < old_asset_due:
+            asset.due_on = deadline.due_on
+        asset_due_changed = asset.due_on != old_asset_due
+        if asset_due_changed:
+            _mark_asset_rescheduled(asset)
+            asset.updated_at = utcnow()
+
+    session.add(
+        Activity(
+            asset_id=deadline.asset_id,
+            title="更新期限",
+            detail="；".join(changes)[:240],
+            operator=operator,
+        )
+    )
+    if asset is not None:
+        if asset_due_changed:
+            todo_service.sync_case_todos(
+                session,
+                asset.id,
+                "asset_updated",
+                operator=operator,
+                context={"changed_fields": ["due_on"]},
+            )
+        # 期限提醒待办：完成则关闭；改期/重开则同步截止日或重新激活
+        todo_service.sync_deadline_warning(
+            session, deadline, asset=asset, operator=operator
+        )
+    session.commit()
+    return _deadline_item(deadline, asset)
+
+
+def delete_deadline(session: Session, deadline_id: int, operator: str = "") -> bool | None:
+    """删除期限：关闭对应提醒待办，必要时重算案件最近截止日，并写入动态。"""
+    deadline = session.get(Deadline, deadline_id)
+    if deadline is None:
+        return None
+    operator = (operator or "").strip()[:64]
+    asset = session.get(IpAsset, deadline.asset_id)
+    asset_id = deadline.asset_id
+    old_due = deadline.due_on
+    info = f"{deadline.kind}：{deadline.title}（{old_due.isoformat()}）"
+    old_asset_due = asset.due_on if asset else None
+    todo_service.close_deadline_todos(session, deadline.id, operator=operator)
+    session.delete(deadline)
+    session.flush()
+
+    if asset is not None and old_asset_due is not None and old_asset_due == old_due:
+        asset.due_on = _earliest_pending_deadline_due(session, asset.id)
+        if asset.due_on != old_asset_due:
+            _mark_asset_rescheduled(asset)
+            asset.updated_at = utcnow()
+            todo_service.sync_case_todos(
+                session,
+                asset.id,
+                "asset_updated",
+                operator=operator,
+                context={"changed_fields": ["due_on"]},
+            )
+    session.add(
+        Activity(
+            asset_id=asset_id,
+            title="删除期限",
+            detail=info[:240],
+            operator=operator,
+        )
+    )
+    session.commit()
+    return True
+
+
+def handle_deadline_overdue(
+    session: Session, deadline_id: int, payload: DeadlineOverdueHandle
+) -> dict | None:
+    """期限级逾期处理闭环：延期 / 标记已处理 / 指派跟进。
+
+    与案件级逾期处理（handle_overdue）共用同一套留痕与待办口径：
+    - 延期：改期限截止日（若案件截止日跟着这条期限走则一并顺延），原因必填；
+    - 已处理：期限标记为已完成并关闭其提醒待办；
+    - 指派跟进：改派案件负责人，并把该期限的提醒待办指派给新负责人。
+    """
+    deadline = session.get(Deadline, deadline_id)
+    if deadline is None:
+        return None
+    asset = session.get(IpAsset, deadline.asset_id)
+    if asset is None:
+        raise OverdueError("关联案件不存在，无法处理逾期")
+    if deadline.status == "已完成":
+        raise OverdueError("该期限已完成，无需逾期处理")
+    days, _ = _due_meta(deadline.due_on)
+    if days is None or days >= 0:
+        raise OverdueError("该期限当前未逾期，无需逾期处理")
+
+    operator = (payload.operator or "").strip()[:64]
+    note = (payload.note or "").strip()[:256]
+    action = payload.action
+    now = utcnow()
+    late_days = abs(days)
+    detail_parts = [f"期限「{deadline.title}」逾期 {late_days} 天"]
+    # 案件截止日为空或与本期限同日：视为这条期限代表案件的截止日
+    tracks_asset_due = asset.due_on is None or asset.due_on == deadline.due_on
+    asset_due_changed = False
+    owner_changed = False
+
+    if action == "延期":
+        new_due = payload.new_due_on
+        if new_due is None:
+            raise OverdueError("请选择延期后的截止日期")
+        if new_due <= date.today():
+            raise OverdueError("延期后的截止日期必须晚于今天")
+        if not note:
+            raise OverdueError("请填写延期原因")
+        old_due = deadline.due_on
+        deadline.due_on = new_due
+        detail_parts.append(f"延期：{old_due} → {new_due}")
+        detail_parts.append(f"原因：{note}")
+        if tracks_asset_due:
+            asset.due_on = new_due
+            asset_due_changed = True
+        asset.overdue_action = "延期"
+        asset.overdue_note = note
+        asset.overdue_handled_at = now
+        asset.overdue_handled_by = operator
+    elif action == "已处理":
+        deadline.status = "已完成"
+        detail_parts.append("标记为已处理")
+        if note:
+            detail_parts.append(f"说明：{note}")
+        if tracks_asset_due:
+            asset.overdue_action = "已处理"
+            asset.overdue_note = note
+            asset.overdue_handled_at = now
+            asset.overdue_handled_by = operator
+            todo_service.close_overdue_todos(session, asset.id, operator=operator)
+    elif action == "指派跟进":
+        assignee = (payload.assignee or "").strip()[:64]
+        if not assignee:
+            raise OverdueError("请选择或填写跟进负责人")
+        old_owner = asset.owner
+        asset.owner = assignee
+        owner_changed = old_owner != assignee
+        detail_parts.append(f"指派跟进：{old_owner or '未分配'} → {assignee}")
+        if note:
+            detail_parts.append(f"说明：{note}")
+        if tracks_asset_due:
+            asset.overdue_action = "指派跟进"
+            asset.overdue_note = note
+            asset.overdue_handled_at = now
+            asset.overdue_handled_by = operator
+        todo_service.assign_deadline_followup(
+            session, deadline, asset, assignee, operator=operator, note=note
+        )
+    else:  # pragma: no cover - schema 已限制
+        raise OverdueError("未知的逾期处理动作")
+
+    asset.updated_at = now
+    if asset_due_changed:
+        todo_service.sync_case_todos(
+            session,
+            asset.id,
+            "asset_updated",
+            operator=operator,
+            context={"changed_fields": ["due_on"]},
+        )
+    if owner_changed:
+        todo_service.sync_case_todos(
+            session,
+            asset.id,
+            "asset_updated",
+            operator=operator,
+            context={"changed_fields": ["owner"]},
+        )
+    if action == "延期":
+        todo_service.sync_deadline_warning(
+            session, deadline, asset=asset, operator=operator
+        )
+    elif action == "已处理":
+        todo_service.close_deadline_todos(session, deadline.id, operator=operator)
+
+    if operator:
+        detail_parts.append(f"操作人：{operator}")
+    session.add(
+        Activity(
+            asset_id=asset.id,
+            title=f"逾期处理 · {action}",
+            detail="；".join(detail_parts)[:240],
+            operator=operator[:64],
+        )
+    )
+    session.commit()
+    return _deadline_item(deadline, asset)
+
+
+def handle_deadline(
+    session: Session, deadline_id: int, payload: DeadlineHandle
+) -> dict | None:
+    """期限办理闭环：办结 / 延期 / 指派跟进。
+
+    与仅限已逾期的 handle_deadline_overdue 不同，本入口覆盖「今天到期」
+    与「临近到期」，让详情页能直接给出下一步动作，而不是只跳转到浏览页。
+    """
+    deadline = session.get(Deadline, deadline_id)
+    if deadline is None:
+        return None
+    asset = session.get(IpAsset, deadline.asset_id)
+    if asset is None:
+        raise OverdueError("关联案件不存在，无法办理期限")
+    if deadline.status == "已完成":
+        raise OverdueError("该期限已办结，无需重复处理")
+
+    operator = (payload.operator or "").strip()[:64]
+    note = (payload.note or "").strip()[:256]
+    action = payload.action
+    now = utcnow()
+    _, label = _due_meta(deadline.due_on)
+    detail_parts = [f"期限「{deadline.title}」（{label}）"]
+    old_asset_due = asset.due_on
+    # 案件截止日为空或与本期限同日：视为这条期限代表案件的截止日
+    tracks_asset_due = old_asset_due is None or old_asset_due == deadline.due_on
+    asset_due_changed = False
+    owner_changed = False
+
+    if action == "办结":
+        deadline.status = "已完成"
+        detail_parts.append("办结：标记为已完成")
+        if note:
+            detail_parts.append(f"说明：{note}")
+        if tracks_asset_due:
+            asset.due_on = _earliest_pending_deadline_due(
+                session, asset.id, exclude_id=deadline.id
+            )
+            asset_due_changed = asset.due_on != old_asset_due
+    elif action == "延期":
+        new_due = payload.new_due_on
+        if new_due is None or new_due <= date.today():
+            raise OverdueError("延期后的截止日期必须晚于今天")
+        if not note:
+            raise OverdueError("请填写延期原因")
+        old_due = deadline.due_on
+        deadline.due_on = new_due
+        detail_parts.append(f"延期：{old_due} → {new_due}")
+        detail_parts.append(f"原因：{note}")
+        if tracks_asset_due:
+            asset.due_on = new_due
+            asset_due_changed = asset.due_on != old_asset_due
+    elif action == "指派跟进":
+        assignee = (payload.assignee or "").strip()[:64]
+        if not assignee:
+            raise OverdueError("请选择或填写跟进负责人")
+        old_owner = asset.owner
+        asset.owner = assignee
+        owner_changed = old_owner != assignee
+        detail_parts.append(f"指派跟进：{old_owner or '未分配'} → {assignee}")
+        if note:
+            detail_parts.append(f"说明：{note}")
+        todo_service.assign_deadline_followup(
+            session, deadline, asset, assignee, operator=operator, note=note
+        )
+
+    if asset_due_changed:
+        _mark_asset_rescheduled(asset)
+    asset.updated_at = now
+    if asset_due_changed or owner_changed:
+        changed = (["due_on"] if asset_due_changed else []) + (
+            ["owner"] if owner_changed else []
+        )
+        todo_service.sync_case_todos(
+            session, asset.id, "asset_updated", operator=operator,
+            context={"changed_fields": changed},
+        )
+    if action in ("办结", "延期"):
+        todo_service.sync_deadline_warning(
+            session, deadline, asset=asset, operator=operator
+        )
+
+    if operator:
+        detail_parts.append(f"操作人：{operator}")
+    session.add(
+        Activity(
+            asset_id=asset.id,
+            title=f"期限办理 · {action}",
+            detail="；".join(detail_parts)[:240],
+            operator=operator,
+        )
+    )
+    session.commit()
+    return _deadline_item(deadline, asset)
 
 
 def _validate_role_names(session: Session, names: list[str]) -> list[str]:
-    cleaned = list(dict.fromkeys(item.strip() for item in names if item and item.strip()))
+    cleaned = list(
+        dict.fromkeys(item.strip() for item in names if item and item.strip())
+    )
     if not cleaned:
         return []
-    enabled = set(session.scalars(select(BusinessRole.name).where(BusinessRole.active.is_(True))).all())
+    enabled = set(
+        session.scalars(
+            select(BusinessRole.name).where(BusinessRole.active.is_(True))
+        ).all()
+    )
     unknown = [name for name in cleaned if name not in enabled]
     if unknown:
         raise ValueError(f"业务角色不存在或已停用：{'、'.join(unknown)}")
@@ -1950,7 +3233,9 @@ def _sync_admin_policy(session: Session) -> None:
         .where(User.display_name == operator, User.active.is_(True))
     ):
         operator = ""
-    settings_service.update_workflow_policy(session, {**policy, "admins": admins, "current_operator": operator})
+    settings_service.update_workflow_policy(
+        session, {**policy, "admins": admins, "current_operator": operator}
+    )
 
 
 def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | None:
@@ -1958,8 +3243,8 @@ def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | No
     name = payload.name.strip()
     email = payload.email.strip()
     username = (getattr(payload, "username", "") or "").strip().lower()
-    password = (getattr(payload, "password", "") or "").strip()
-    if not username or len(password) < 8:
+    provided_password = (getattr(payload, "password", "") or "").strip()
+    if not username:
         return None
     conditions = [User.username == username, User.display_name == name]
     if email:
@@ -1968,8 +3253,19 @@ def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | No
     if session.scalar(stmt.limit(1)):
         return None
     roles = _validate_role_names(session, payload.roles)
-    from app.services.auth_service import hash_password
+    from app.services import auth_service
 
+    # 未显式提供初始密码时，由系统生成一次性临时密码（24 小时内有效）
+    temp_password = ""
+    if provided_password:
+        problem = auth_service.validate_new_password(provided_password)
+        if problem:
+            raise ValueError(problem)
+        initial_password = provided_password
+    else:
+        temp_password = auth_service.generate_temp_password()
+        initial_password = temp_password
+    expires_at = utcnow() + timedelta(hours=auth_service.TEMP_PASSWORD_HOURS)
     user = User(
         username=username,
         display_name=name,
@@ -1977,19 +3273,46 @@ def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | No
         email=email,
         job_title=roles[0] if roles else "",
         business_roles=",".join(roles),
-        password_hash=hash_password(payload.password),
+        password_hash=auth_service.hash_password(initial_password),
+        must_change_password=True,
+        temp_password_expires_at=expires_at,
         active=True,
     )
     session.add(user)
     session.commit()
     _sync_admin_policy(session)
-    return _member_dict(user, {})
+    member = _member_dict(session, user, {})
+    member["temp_password"] = temp_password
+    member["temp_password_expires_at"] = expires_at.isoformat()
+    return member
 
 
-def update_team_member(session: Session, member_id: int, payload: TeamMemberUpdate) -> dict | None:
+def update_team_member(
+    session: Session,
+    member_id: int,
+    payload: TeamMemberUpdate,
+    *,
+    current_user_id: int | None = None,
+) -> dict | None:
     user = session.get(User, member_id)
     if user is None:
         return None
+    new_role = _user_role_label(payload.system_role)
+    new_active = bool(payload.active)
+    # 当前登录账号不能被停用或降级，避免失去管理入口
+    if current_user_id is not None and user.id == current_user_id:
+        if new_role != "admin" or not new_active:
+            raise ValueError("不能停用、降级或删除当前登录账号")
+    # 至少保留一名启用状态的管理员
+    if (
+        user.role == "admin"
+        and user.active
+        and (new_role != "admin" or not new_active)
+        and not _other_active_admin_exists(session, member_id)
+    ):
+        raise ValueError("至少需要保留一名启用状态的管理员")
+    role_changed = user.role != new_role
+    deactivating = user.active and not new_active
     name = payload.name.strip()
     email = payload.email.strip()
     duplicate = session.scalar(
@@ -1997,7 +3320,11 @@ def update_team_member(session: Session, member_id: int, payload: TeamMemberUpda
         .select_from(User)
         .where(
             User.id != member_id,
-            or_(User.display_name == name, User.email == email) if email else User.display_name == name,
+            (
+                or_(User.display_name == name, User.email == email)
+                if email
+                else User.display_name == name
+            ),
         )
     )
     if duplicate:
@@ -2007,27 +3334,128 @@ def update_team_member(session: Session, member_id: int, payload: TeamMemberUpda
     user.email = email
     user.job_title = roles[0] if roles else ""
     user.business_roles = ",".join(roles)
-    user.role = _user_role_label(payload.system_role)
-    user.active = payload.active
+    user.role = new_role
+    user.active = new_active
+    # 停用或角色变更时立即吊销该成员全部会话，防止旧登录态继续生效
+    if deactivating or role_changed:
+        session.execute(delete(UserSession).where(UserSession.user_id == user.id))
     session.commit()
     _sync_admin_policy(session)
-    return _member_dict(user, {})
+    return _member_dict(session, user, {})
 
 
-def delete_team_member(session: Session, member_id: int) -> str | None:
-    """删除成员 = 删除登录账号；当前登录用户与操作员绑定，禁止删除。"""
+def delete_team_member(
+    session: Session, member_id: int, *, current_user_id: int | None = None
+) -> str | None:
+    """删除成员 = 删除登录账号；当前登录账号与最后一名管理员禁止删除。"""
     user = session.get(User, member_id)
     if user is None:
         return None
-    policy = settings_service.get_workflow_policy(session)
-    if user.display_name == (policy.get("current_operator") or "").strip():
-        raise ValueError("当前操作员与登录账号绑定，不能删除")
+    if current_user_id is not None and user.id == current_user_id:
+        raise ValueError("不能停用、降级或删除当前登录账号")
+    if (
+        user.role == "admin"
+        and user.active
+        and not _other_active_admin_exists(session, member_id)
+    ):
+        raise ValueError("至少需要保留一名启用状态的管理员")
     name = user.display_name
     session.execute(delete(UserSession).where(UserSession.user_id == user.id))
     session.delete(user)
     session.commit()
     _sync_admin_policy(session)
     return name
+
+
+def member_handover_summary(session: Session, member_id: int) -> dict | None:
+    """离职交接预览：待转交的负责案件与未完成待办数量。"""
+    user = session.get(User, member_id)
+    if user is None:
+        return None
+    asset_count = (
+        session.scalar(
+            select(func.count())
+            .select_from(IpAsset)
+            .where(IpAsset.owner == user.display_name)
+        )
+        or 0
+    )
+    task_count = (
+        session.scalar(
+            select(func.count())
+            .select_from(Task)
+            .where(
+                Task.assignee == user.display_name,
+                Task.status.notin_(("已完成", "已取消")),
+            )
+        )
+        or 0
+    )
+    return {
+        "member_id": user.id,
+        "name": user.display_name,
+        "username": user.username,
+        "active": bool(user.active),
+        "asset_count": asset_count,
+        "task_count": task_count,
+    }
+
+
+def handover_member(
+    session: Session,
+    member_id: int,
+    to_member_id: int,
+    disable: bool = False,
+    *,
+    current_user_id: int | None = None,
+) -> dict | None:
+    """把成员负责的案件与未完成待办转交给接手人，可选交接后停用账号。"""
+    user = session.get(User, member_id)
+    if user is None:
+        return None
+    target = session.get(User, to_member_id)
+    if target is None or target.id == user.id or not target.active:
+        raise ValueError("请选择其他启用状态的成员作为接手人")
+    if current_user_id is not None and user.id == current_user_id:
+        raise ValueError("不能交接当前登录账号的负责案件")
+    if (
+        disable
+        and user.role == "admin"
+        and user.active
+        and not _other_active_admin_exists(session, member_id)
+    ):
+        raise ValueError("至少需要保留一名启用状态的管理员")
+    old_name = user.display_name
+    asset_result = session.execute(
+        update(IpAsset)
+        .where(IpAsset.owner == old_name)
+        .values(owner=target.display_name)
+    )
+    task_result = session.execute(
+        update(Task)
+        .where(
+            Task.assignee == old_name,
+            Task.status.notin_(("已完成", "已取消")),
+        )
+        .values(assignee=target.display_name)
+    )
+    disabled = False
+    if disable:
+        user.active = False
+        disabled = True
+        session.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    session.commit()
+    if disable:
+        _sync_admin_policy(session)
+    return {
+        "member_id": user.id,
+        "name": old_name,
+        "to_member_id": target.id,
+        "to_name": target.display_name,
+        "asset_count": asset_result.rowcount or 0,
+        "task_count": task_result.rowcount or 0,
+        "disabled": disabled,
+    }
 
 
 def set_current_operator(session: Session, name: str) -> dict:
@@ -2048,21 +3476,33 @@ def set_current_operator(session: Session, name: str) -> dict:
 
 def create_business_role(session: Session, payload: BusinessRoleCreate) -> dict | None:
     name = payload.name.strip()
-    if session.scalar(select(func.count()).select_from(BusinessRole).where(BusinessRole.name == name)):
+    if session.scalar(
+        select(func.count()).select_from(BusinessRole).where(BusinessRole.name == name)
+    ):
         return None
-    role = BusinessRole(name=name, desc=payload.desc.strip(), kind=payload.kind, active=True, builtin=False)
+    role = BusinessRole(
+        name=name,
+        desc=payload.desc.strip(),
+        kind=payload.kind,
+        active=True,
+        builtin=False,
+    )
     session.add(role)
     session.commit()
     return next(item for item in role_dict(session) if item["id"] == role.id)
 
 
-def update_business_role(session: Session, role_id: int, payload: BusinessRoleUpdate) -> dict | None:
+def update_business_role(
+    session: Session, role_id: int, payload: BusinessRoleUpdate
+) -> dict | None:
     role = session.get(BusinessRole, role_id)
     if role is None:
         return None
     name = payload.name.strip()
     duplicate = session.scalar(
-        select(func.count()).select_from(BusinessRole).where(BusinessRole.name == name, BusinessRole.id != role_id)
+        select(func.count())
+        .select_from(BusinessRole)
+        .where(BusinessRole.name == name, BusinessRole.id != role_id)
     )
     if duplicate:
         raise ValueError("同名角色已存在")
@@ -2079,12 +3519,16 @@ def update_business_role(session: Session, role_id: int, payload: BusinessRoleUp
                 member.business_roles = ",".join(
                     name if item == old_name else item for item in names
                 )
-                member.job_title = name if member.job_title == old_name else member.job_title
+                member.job_title = (
+                    name if member.job_title == old_name else member.job_title
+                )
         session.commit()
     return next(item for item in role_dict(session) if item["id"] == role_id)
 
 
-def set_business_role_active(session: Session, role_id: int, active: bool) -> dict | None:
+def set_business_role_active(
+    session: Session, role_id: int, active: bool
+) -> dict | None:
     role = session.get(BusinessRole, role_id)
     if role is None:
         return None
@@ -2101,18 +3545,31 @@ def delete_business_role(session: Session, role_id: int) -> str | None:
         return None
     name = role.name
     ensure_business_roles(session)
-    member_count = session.scalar(
-        select(func.count()).select_from(BusinessRoleMember).where(BusinessRoleMember.role_id == role_id)
-    ) or 0
+    member_count = (
+        session.scalar(
+            select(func.count())
+            .select_from(BusinessRoleMember)
+            .where(BusinessRoleMember.role_id == role_id)
+        )
+        or 0
+    )
     if member_count > 0:
-        raise ValueError(f"角色「{name}」当前有 {member_count} 位成员，无法删除（请先移除成员）")
+        raise ValueError(
+            f"角色「{name}」当前有 {member_count} 位成员，无法删除（请先移除成员）"
+        )
     session.delete(role)
     session.commit()
     return name
 
 
 def create_business_role_member(
-    session: Session, role_id: int, *, name: str, company: str = "", department: str = "", function: str = ""
+    session: Session,
+    role_id: int,
+    *,
+    name: str,
+    company: str = "",
+    department: str = "",
+    function: str = "",
 ) -> dict | None:
     role = session.get(BusinessRole, role_id)
     if role is None:
@@ -2136,7 +3593,13 @@ def create_business_role_member(
 
 
 def update_business_role_member(
-    session: Session, member_id: int, *, name: str, company: str = "", department: str = "", function: str = ""
+    session: Session,
+    member_id: int,
+    *,
+    name: str,
+    company: str = "",
+    department: str = "",
+    function: str = "",
 ) -> dict | None:
     member = session.get(BusinessRoleMember, member_id)
     if member is None:
@@ -2184,7 +3647,9 @@ def sync_business_role_members_from_owners(session: Session, role_id: int) -> in
     historical_owners = [
         name.strip()
         for (name,) in session.execute(
-            select(IpAsset.owner).distinct().where(IpAsset.owner.isnot(None), IpAsset.owner != "")
+            select(IpAsset.owner)
+            .distinct()
+            .where(IpAsset.owner.isnot(None), IpAsset.owner != "")
         ).all()
         if name and name.strip() and _valid_option(name.strip())
     ]
@@ -2239,12 +3704,16 @@ def chat_answer(session: Session, question: str, asset_id: int | None = None) ->
             for index, text in enumerate(json.loads(review.checklist or "[]"), start=1):
                 lines.append(f"{index}. {text}")
         elif pending_task:
-            lines.append(f"当前待办：{pending_task.title}（{pending_task.assignee or '待分配'}）。")
+            lines.append(
+                f"当前待办：{pending_task.title}（{pending_task.assignee or '待分配'}）。"
+            )
         else:
             lines.append("当前没有待处理任务，可继续补充材料或推进下一流程。")
         return {
             "answer": "\n".join(lines),
-            "sources": [{"label": f"{asset.name} · {asset.case_no}", "asset_id": asset.id}],
+            "sources": [
+                {"label": f"{asset.name} · {asset.case_no}", "asset_id": asset.id}
+            ],
             "suggestions": ["起草复核意见", "查看关联材料", "打开待办"],
             "mode": "本地规则",
         }
@@ -2257,3 +3726,197 @@ def chat_answer(session: Session, question: str, asset_id: int | None = None) ->
         "suggestions": ["本周有哪些到期事项？", "哪些案件等待复核？"],
         "mode": "本地规则",
     }
+
+
+# ---------------------------------------------------------------------------
+# 进展地图：自主进展事件（自由表单登记，不绑定固定阶段模板）
+# ---------------------------------------------------------------------------
+
+
+def _as_naive_utc(value: datetime) -> datetime:
+    """前端提交带时区的 ISO 时间，统一转为 naive UTC 落库（与 created_at 口径一致）。"""
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _clean_materials(raw: list[str] | None) -> list[str]:
+    if not raw:
+        return []
+    cleaned: list[str] = []
+    for item in raw:
+        name = str(item or "").strip()
+        if name and name not in cleaned:
+            cleaned.append(name[:128])
+    return cleaned[:30]
+
+
+def _progress_event_dict(row: ProgressEvent) -> dict:
+    try:
+        materials = json.loads(row.materials or "[]")
+        if not isinstance(materials, list):
+            materials = []
+    except (TypeError, ValueError):
+        materials = []
+    return {
+        "id": row.id,
+        "asset_id": row.asset_id,
+        "event_type": row.event_type,
+        "occurred_at": row.occurred_at,
+        "source": row.source,
+        "source_detail": row.source_detail,
+        "handler": row.handler,
+        "stage_from": row.stage_from,
+        "stage_to": row.stage_to,
+        "content": row.content,
+        "materials": [str(item) for item in materials],
+        "created_by": row.created_by,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def list_progress_events(session: Session, asset_id: int) -> list[dict]:
+    rows = session.scalars(
+        select(ProgressEvent)
+        .where(ProgressEvent.asset_id == asset_id)
+        .order_by(ProgressEvent.occurred_at.desc(), ProgressEvent.id.desc())
+    ).all()
+    return [_progress_event_dict(row) for row in rows]
+
+
+def _apply_event_stage(
+    session: Session,
+    asset: IpAsset,
+    stage_to: str,
+    operator: str,
+    event_type: str,
+) -> tuple[str, str]:
+    """事件填写目标阶段时同步案件主阶段；返回 (stage_from, stage_to)。"""
+    target = (stage_to or "").strip()[:32]
+    if not target:
+        return "", ""
+    stage_from = asset.stage or ""
+    if target == stage_from:
+        # 与当前阶段一致：仅记录阶段属性，不产生变更与动态
+        return stage_from, target
+    asset.stage = target
+    asset.updated_at = utcnow()
+    session.add(
+        Activity(
+            asset_id=asset.id,
+            title="进展地图 · 阶段变更",
+            detail=f"{event_type}：{stage_from or '未设置'} → {target}",
+            operator=(operator or "")[:64],
+        )
+    )
+    return stage_from, target
+
+
+def _progress_activity_detail(row: ProgressEvent, stage_changed: bool) -> str:
+    parts: list[str] = [row.source]
+    if row.source_detail:
+        parts.append(row.source_detail)
+    if row.handler:
+        parts.append(f"处理方：{row.handler}")
+    if stage_changed and row.stage_to and row.stage_from != row.stage_to:
+        parts.append(f"阶段：{row.stage_from or '—'} → {row.stage_to}")
+    if row.content:
+        parts.append(row.content[:120])
+    return "；".join(parts)[:240]
+
+
+def create_progress_event(
+    session: Session,
+    asset_id: int,
+    payload: ProgressEventCreate,
+    operator: str = "",
+) -> dict:
+    asset = session.get(IpAsset, asset_id)
+    if asset is None:
+        raise LookupError("案件不存在")
+
+    stage_from, stage_to = _apply_event_stage(
+        session, asset, payload.stage_to, operator, payload.event_type.strip()
+    )
+    materials = _clean_materials(payload.materials)
+    row = ProgressEvent(
+        asset_id=asset_id,
+        event_type=payload.event_type.strip()[:48],
+        occurred_at=_as_naive_utc(payload.occurred_at),
+        source=(payload.source or "内部记录").strip()[:24],
+        source_detail=payload.source_detail.strip()[:128],
+        handler=payload.handler.strip()[:64],
+        stage_from=stage_from,
+        stage_to=stage_to,
+        content=payload.content.strip()[:4000],
+        materials=json.dumps(materials, ensure_ascii=False),
+        created_by=(operator or payload.handler.strip())[:64],
+    )
+    session.add(row)
+    session.flush()
+    stage_changed = bool(stage_to and stage_from != stage_to)
+    session.add(
+        Activity(
+            asset_id=asset_id,
+            title=f"进展登记 · {row.event_type}",
+            detail=_progress_activity_detail(row, stage_changed),
+            operator=(operator or "")[:64],
+        )
+    )
+    session.commit()
+    session.refresh(row)
+    return _progress_event_dict(row)
+
+
+def update_progress_event(
+    session: Session,
+    event_id: int,
+    payload: ProgressEventUpdate,
+    operator: str = "",
+) -> dict:
+    row = session.get(ProgressEvent, event_id)
+    if row is None:
+        raise LookupError("进展事件不存在")
+    data = payload.model_dump(exclude_unset=True)
+
+    if data.get("occurred_at") is not None:
+        row.occurred_at = _as_naive_utc(data["occurred_at"])
+    for field, limit in (
+        ("event_type", 48),
+        ("source", 24),
+        ("source_detail", 128),
+        ("handler", 64),
+        ("content", 4000),
+    ):
+        if field in data and data[field] is not None:
+            setattr(row, field, str(data[field]).strip()[:limit])
+    if "materials" in data and data["materials"] is not None:
+        row.materials = json.dumps(_clean_materials(data["materials"]), ensure_ascii=False)
+
+    if "stage_to" in data and data["stage_to"] is not None:
+        target = str(data["stage_to"]).strip()[:32]
+        if not target:
+            # 取消阶段关联：仅清除事件上的阶段属性，不回滚案件主阶段
+            row.stage_from = ""
+            row.stage_to = ""
+        elif target != row.stage_to:
+            asset = session.get(IpAsset, row.asset_id)
+            if asset is not None:
+                stage_from, stage_to = _apply_event_stage(
+                    session, asset, target, operator, row.event_type
+                )
+                row.stage_from = stage_from or row.stage_from
+                row.stage_to = stage_to
+
+    session.commit()
+    session.refresh(row)
+    return _progress_event_dict(row)
+
+
+def delete_progress_event(session: Session, event_id: int) -> None:
+    row = session.get(ProgressEvent, event_id)
+    if row is None:
+        raise LookupError("进展事件不存在")
+    session.delete(row)
+    session.commit()

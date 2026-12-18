@@ -1,6 +1,13 @@
 from pydantic import BaseModel, Field
 
-DICT_GROUPS = ("ip_type", "legal_status", "stage")
+DICT_GROUPS = (
+    "ip_type",
+    "legal_status",
+    "stage",
+    "company",
+    "center",
+    "agency",
+)
 
 
 class DictOptionIn(BaseModel):
@@ -8,6 +15,8 @@ class DictOptionIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     color: str = Field(default="", max_length=16)
     hint: str = Field(default="", max_length=128)
+    # 二级公司使用：指向所属一级公司名称；其它分组忽略该字段
+    parent_name: str = Field(default="", max_length=64)
     enabled: bool = True
 
 
@@ -35,6 +44,25 @@ class TemplateUpdate(BaseModel):
     stages: list[str] = Field(min_length=1)
 
 
+class UsefulLinkIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    desc: str = Field(default="", max_length=200)
+    url: str = Field(default="", max_length=500)
+
+
+class UsefulLinkGroupIn(BaseModel):
+    key: str = Field(default="", max_length=64)
+    title: str = Field(min_length=1, max_length=40)
+    subtitle: str = Field(default="", max_length=120)
+    icon: str = Field(default="doc", max_length=32)
+    tone: str = Field(default="green", max_length=16)
+    links: list[UsefulLinkIn] = Field(default_factory=list)
+
+
+class UsefulLinksUpdate(BaseModel):
+    groups: list[UsefulLinkGroupIn]
+
+
 class WorkflowPolicy(BaseModel):
     admins: list[str] = Field(default_factory=list)
     current_operator: str = Field(default="", max_length=64)
@@ -42,3 +70,22 @@ class WorkflowPolicy(BaseModel):
     require_note: bool = False
     # 阶段 -> 法律状态；法律状态完全由流程阶段推导
     stage_status_map: dict[str, str] = Field(default_factory=dict)
+
+
+class LifecycleGroupIn(BaseModel):
+    key: str = Field(default="", max_length=32)
+    name: str = Field(default="", max_length=16)
+    color: str = Field(default="", max_length=16)
+    stages: list[str] = Field(default_factory=list)
+    visible: bool = True
+
+
+class LifecycleClosedIn(BaseModel):
+    name: str = Field(default="", max_length=16)
+    color: str = Field(default="", max_length=16)
+    visible: bool = True
+
+
+class LifecycleChartUpdate(BaseModel):
+    groups: list[LifecycleGroupIn]
+    closed: list[LifecycleClosedIn] = Field(default_factory=list)

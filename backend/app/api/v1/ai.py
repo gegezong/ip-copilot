@@ -1,9 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.db.session import get_db
-from app.schemas.ip import ConversationCreate, MessageCreate
+from app.schemas.ip import ConversationCreate, ConversationUpdate, MessageCreate
 from app.services import ai_service
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -11,11 +10,7 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 @router.get("/config")
 def config() -> dict:
-    return {
-        "model": settings.ai_model,
-        "base_url": settings.ai_base_url,
-        "configured": bool(settings.ai_key),
-    }
+    return ai_service.public_ai_config()
 
 
 @router.get("/conversations")
@@ -27,12 +22,24 @@ def list_conversations(db: Session = Depends(get_db)) -> dict:
 def create_conversation(
     payload: ConversationCreate, db: Session = Depends(get_db)
 ) -> dict:
-    return ai_service.create_conversation(db, payload.title, payload.asset_id)
+    return ai_service.create_conversation(
+        db, payload.title, payload.asset_id, group=payload.group
+    )
 
 
 @router.get("/conversations/{conversation_id}")
 def get_conversation(conversation_id: int, db: Session = Depends(get_db)) -> dict:
     data = ai_service.get_conversation(db, conversation_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="对话不存在")
+    return data
+
+
+@router.patch("/conversations/{conversation_id}")
+def update_conversation(
+    conversation_id: int, payload: ConversationUpdate, db: Session = Depends(get_db)
+) -> dict:
+    data = ai_service.update_conversation(db, conversation_id, payload)
     if not data:
         raise HTTPException(status_code=404, detail="对话不存在")
     return data
@@ -48,4 +55,6 @@ def delete_conversation(conversation_id: int, db: Session = Depends(get_db)) -> 
 async def send_message(
     conversation_id: int, payload: MessageCreate, db: Session = Depends(get_db)
 ) -> dict:
-    return await ai_service.send_message(db, conversation_id, payload.content)
+    return await ai_service.send_message(
+        db, conversation_id, payload.content, model=payload.model
+    )

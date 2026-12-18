@@ -165,7 +165,7 @@ def seed(session: Session, excel_path: Path) -> dict:
                 filed_on=parse_date(row.get("受理日期")),
                 granted_on=parse_date(row.get("授权日期")),
                 stage="已授权" if grant_no else "申请中",
-                legal_status="有效" if grant_no else "待核实",
+                legal_status="授权" if grant_no else "未提交",
                 owner=owner_for(center, company),
                 rd_code=text(row.get("费用项目")),
                 note=text(row.get("备注")),
@@ -176,7 +176,6 @@ def seed(session: Session, excel_path: Path) -> dict:
             session.flush()
             seen[name] = asset
             stats["assets"] += 1
-            _seed_documents(session, asset, granted=bool(grant_no))
             session.add(
                 Activity(
                     asset_id=asset.id,
@@ -217,26 +216,6 @@ def seed(session: Session, excel_path: Path) -> dict:
 def _set_due(asset: IpAsset, due_on: date | None) -> None:
     if due_on and (asset.due_on is None or due_on < asset.due_on):
         asset.due_on = due_on
-
-
-def _seed_documents(session: Session, asset: IpAsset, granted: bool) -> None:
-    docs = [
-        ("技术交底书", "技术交底书", "v1"),
-        ("说明书与权利要求书", "申请文件", "v2"),
-        ("附图文件", "附图", "v1"),
-    ]
-    if granted:
-        docs.append(("授权证书", "证书", "v1"))
-    for order, (name, category, version) in enumerate(docs):
-        session.add(
-            IpDocument(
-                asset_id=asset.id,
-                name=f"{asset.name}-{name}",
-                category=category,
-                version=version,
-                size_bytes=180_000 + order * 95_000,
-            )
-        )
 
 
 def _seed_pending(
@@ -290,7 +269,6 @@ def _seed_pending(
         session.flush()
         seen[name] = asset
         stats["assets"] += 1
-        _seed_documents(session, asset, granted=bool(accepted_on))
         if progress:
             session.add(
                 Activity(
@@ -376,7 +354,7 @@ def _seed_rejected(
     path: Path,
 ) -> dict:
     return _walk_closed(
-        session, path, "被驳回", "知识产权名称", "RJ", "已驳回", "被驳回", seen, used, now, "记录驳回结果"
+        session, path, "被驳回", "知识产权名称", "RJ", "已驳回", "驳回", seen, used, now, "记录驳回结果"
     )
 
 
@@ -389,7 +367,7 @@ def _seed_invalid(
     path: Path,
 ) -> dict:
     return _walk_closed(
-        session, path, "无效专利", "知识产权名称", "IV", "已失效", "失效", seen, used, now, "登记失效状态"
+        session, path, "无效专利", "知识产权名称", "IV", "已失效", "未缴年费终止", seen, used, now, "登记失效状态"
     )
 
 
@@ -420,7 +398,7 @@ def _seed_pledge(
                 filed_on=parse_date(row.get("受理日期")),
                 granted_on=parse_date(row.get("授权日期")),
                 stage="已授权",
-                legal_status="有效",
+                legal_status="授权",
                 owner=owner_for(text(row.get("申请中心")), "达利"),
                 note=text(row.get("备注")),
                 source_sheet="质押专利",
@@ -483,22 +461,19 @@ def _seed_tasks(session: Session, seen: dict[str, IpAsset], now: datetime) -> di
 
 
 def _seed_reviews(session: Session, seen: dict[str, IpAsset], now: datetime) -> dict:
-    titles = ["说明书与权利要求复核", "附图及术语一致性复核", "PCT 申请材料复核"]
+    """演示复核数据也经规则引擎生成，保证与真实案件驱动逻辑一致且不重复。"""
+    from app.services import todo_service
+
     stats = {"assets": 0, "deadlines": 0, "tasks": 0, "reviews": 0, "skipped": 0}
     candidates = [
-        asset for asset in seen.values() if asset.stage in ("审核中", "待提交", "提交跟进")
+        asset for asset in seen.values() if asset.stage in ("审核中", "待提交")
     ]
-    for index, asset in enumerate(candidates[:6]):
-        session.add(
-            ReviewItem(
-                asset_id=asset.id,
-                title=titles[index % len(titles)],
-                status="待复核",
-                checklist=json.dumps(CHECKLIST_POOL[index % len(CHECKLIST_POOL)], ensure_ascii=False),
-                created_at=now - timedelta(hours=index * 2 + 1),
-            )
+    for asset in candidates[:6]:
+        result = todo_service.sync_case_todos(
+            session, asset.id, "stage_changed", operator="seed",
+            context={"from_stage": "", "to_stage": asset.stage, "transition_due": asset.due_on},
         )
-        stats["reviews"] += 1
+        stats["reviews"] += result.get("created", 0)
     return stats
 
 

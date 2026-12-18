@@ -8,13 +8,21 @@ export interface ReadyResponse {
   database: "ok";
 }
 
-export type DictGroup = "ip_type" | "legal_status" | "stage";
+export type DictGroup =
+  | "ip_type"
+  | "legal_status"
+  | "stage"
+  | "company"
+  | "center"
+  | "agency";
 
 export interface DictOption {
   id: number;
   name: string;
   color: string;
   hint: string;
+  /** 二级公司所属的一级公司名称，仅 center 分组使用 */
+  parent_name: string;
   sort_order: number;
   enabled: boolean;
   usage_count: number;
@@ -25,6 +33,7 @@ export interface DictOptionInput {
   name: string;
   color?: string;
   hint?: string;
+  parent_name?: string;
   enabled?: boolean;
 }
 
@@ -58,9 +67,51 @@ export interface WorkflowPolicy {
   stage_status_map: Record<string, string>;
 }
 
+export interface UsefulLink {
+  name: string;
+  desc: string;
+  url: string;
+}
+
+/** 预设配色 key 或色盘「更多颜色」选择的自定义十六进制色 */
+export type LinkTone = "green" | "blue" | "amber" | "violet" | `#${string}`;
+
+export interface UsefulLinkGroup {
+  key: string;
+  title: string;
+  subtitle: string;
+  icon: string;
+  tone: LinkTone;
+  links: UsefulLink[];
+}
+
+export interface LifecycleGroup {
+  key: string;
+  name: string;
+  color: string;
+  /** 归入该分组的进行中阶段（草稿/撰写中/…） */
+  stages: string[];
+  visible: boolean;
+}
+
+export interface LifecycleClosed {
+  key: string;
+  name: string;
+  color: string;
+  visible: boolean;
+}
+
+export interface LifecycleChartConfig {
+  groups: LifecycleGroup[];
+  closed: LifecycleClosed[];
+}
+
 export interface SystemSettings {
   dicts: Record<DictGroup, DictOption[]>;
   annual_fee: AnnualFeeRule;
   templates: WorkflowTemplate[];
   workflow_policy: WorkflowPolicy;
+  useful_links: UsefulLinkGroup[];
+  todo_rules?: import("@/types/todo").TodoRulesConfig;
+  lifecycle_chart?: LifecycleChartConfig;
 }

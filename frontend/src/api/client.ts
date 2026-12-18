@@ -17,6 +17,10 @@ import type {
   ConversationSummary,
   DeadlineCreateInput,
   Overview,
+  ProgressEvent,
+  ProgressEventInput,
+  AuditLogItem,
+  PermissionTemplate,
   ReviewPayload,
   TeamMember,
   TeamMemberInput,
@@ -36,6 +40,7 @@ import type {
   DictOptionInput,
   SystemSettings,
   TemplateInput,
+  UsefulLinkGroup,
   WorkflowPolicy,
   WorkflowTemplate,
 } from "@/types/system";
@@ -47,6 +52,17 @@ import type {
   NotifyEventPreview,
   NotifyPolicy,
 } from "@/types/notify";
+import type {
+  TodoBatchInput,
+  TodoCreateInput,
+  TodoDecision,
+  TodoDetail,
+  TodoPage,
+  TodoPatch,
+  TodoRulesConfig,
+  TodoTag,
+  TodoTagInput,
+} from "@/types/todo";
 
 export interface HealthResponse {
   status: "ok";
@@ -59,6 +75,21 @@ export interface ReadyResponse {
 }
 
 const BASE = "/api/v1";
+
+function normalizeError(status: number, detail: string): string {
+  const message = (detail || "").trim();
+  if (message && message.toLowerCase() !== "not found") return message;
+  const fallback: Record<number, string> = {
+    400: "提交的内容不合法",
+    401: "登录状态已失效，请重新登录",
+    403: "当前账号没有该操作权限",
+    404: "接口不存在，请重启后端服务后刷新",
+    409: "该事项已被处理，请刷新后重试",
+    422: "提交的参数不合法",
+    500: "服务端出错，请稍后重试",
+  };
+  return fallback[status] || `请求失败：${status}`;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
@@ -74,15 +105,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       detail = "";
     }
-    throw new Error(detail || `请求失败：${response.status}`);
+    throw new Error(normalizeError(response.status, detail));
   }
   return (await response.json()) as T;
 }
 
-function query(params: Record<string, string | number | undefined>): string {
+function query(params: object): string {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== "") {
+    if (value !== undefined && value !== null && value !== "") {
       search.set(key, String(value));
     }
   });
@@ -102,8 +133,30 @@ export interface AuthUser {
   id: number;
   username: string;
   display_name: string;
-  role: "admin" | "viewer";
+  role: "admin" | "auditor" | "operator" | "viewer";
   is_admin: boolean;
+  /** 当前账号生效的功能权限 key 列表；管理员为全部功能，只读用户固定仅查看与导出 */
+  permissions: string[];
+  permission_mode: "admin" | "viewer" | "default" | "custom";
+  /** 首次登录或密码被重置后为 true，需先修改密码 */
+  must_change_password: boolean;
+  last_login_at: string | null;
+  last_login_ip: string;
+  dingtalk_bound: boolean;
+  dingtalk_nick: string;
+  /** 仅登录响应返回：上一次成功登录的时间与 IP */
+  previous_login_at?: string | null;
+  previous_login_ip?: string;
+}
+
+export interface AuthSessionItem {
+  id: number;
+  created_at: string | null;
+  expires_at: string | null;
+  client_ip: string;
+  user_agent: string;
+  current: boolean;
+  active: boolean;
 }
 
 export const authApi = {
@@ -114,10 +167,41 @@ export const authApi = {
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   me: () => request<AuthUser>("/auth/me"),
+  providers: () => request<{ dingtalk: boolean }>("/auth/providers"),
+  dingtalkLoginUrl: (redirect = "/dashboard") =>
+    request<{ url: string }>(
+      `/auth/dingtalk/login-url${query({ redirect })}`,
+    ),
+  dingtalkBindUrl: () => request<{ url: string }>("/auth/dingtalk/bind-url"),
+  unbindDingtalk: () => request<{ ok: boolean }>("/auth/dingtalk/bind", { method: "DELETE" }),
+  sessions: () => request<{ items: AuthSessionItem[] }>("/auth/sessions"),
+  revokeSession: (id: number) =>
+    request<{ ok: boolean }>(`/auth/sessions/${id}`, { method: "DELETE" }),
 };
 
 export const api = {
-  overview: () => request<Overview>("/dashboard/overview"),  settings: () => request<SystemSettings>("/settings"),
+  overview: () => request<Overview>("/dashboard/overview"),
+  activities: (params: {
+    category?: string;
+    keyword?: string;
+    asset_id?: number;
+    date_from?: string;
+    date_to?: string;
+    page?: number;
+    page_size?: number;
+  } = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== "") {
+        query.set(key, String(value));
+      }
+    }
+    const suffix = query.toString();
+    return request<import("@/types/ip").ActivityFeed>(
+      `/activities${suffix ? `?${suffix}` : ""}`,
+    );
+  },
+  settings: () => request<SystemSettings>("/settings"),
   updateDict: (group: DictGroup, items: DictOptionInput[]) =>
     request<{ group: string; items: import("@/types/system").DictOption[] }>(
       `/settings/dict/${group}`,
@@ -126,6 +210,18 @@ export const api = {
         body: JSON.stringify({ items }),
       },
     ),
+  updateUsefulLinks: (groups: UsefulLinkGroup[]) =>
+    request<{ groups: UsefulLinkGroup[] }>("/settings/useful-links", {
+      method: "PUT",
+      body: JSON.stringify({ groups }),
+    }),
+  lifecycleChart: () =>
+    request<import("@/types/system").LifecycleChartConfig>("/settings/lifecycle-chart"),
+  updateLifecycleChart: (config: import("@/types/system").LifecycleChartConfig) =>
+    request<import("@/types/system").LifecycleChartConfig>("/settings/lifecycle-chart", {
+      method: "PUT",
+      body: JSON.stringify(config),
+    }),
   updateAnnualFee: (rule: AnnualFeeRule) =>
     request<AnnualFeeRule>("/settings/annual-fee", {
       method: "PUT",
@@ -136,11 +232,6 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(policy),
     }),
-  syncLegalStatus: () =>
-    request<{ updated: number; unmapped_stages: string[] }>(
-      "/settings/workflow-policy/sync-legal-status",
-      { method: "POST" },
-    ),
   createTemplate: (payload: TemplateInput) =>
     request<WorkflowTemplate>("/settings/templates", {
       method: "POST",
@@ -171,18 +262,52 @@ export const api = {
     center?: string;
     agency?: string;
     owner?: string;
+    legal_status?: string;
+    /** 日期筛选字段：受理日期 filed_on / 授权日期 granted_on / 缴费日期 fee_due */
+    date_field?: string;
+    date_from?: string;
+    date_to?: string;
     page?: number;
     page_size?: number;
   }) => request<AssetPage>(`/assets${query(params)}`),
+  assetIds: (params: {
+    search?: string;
+    stage?: string;
+    ip_type?: string;
+    company?: string;
+    center?: string;
+    agency?: string;
+    owner?: string;
+    legal_status?: string;
+    date_field?: string;
+    date_from?: string;
+    date_to?: string;
+  }) => request<{ ids: number[]; total: number }>(`/assets/ids${query(params)}`),
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>("/auth/change-password", {
       method: "POST",
       body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
     }),
-  resetMemberPassword: (memberId: number, newPassword: string) =>
-    request<{ ok: boolean; member: string }>(`/team/${memberId}/password`, {
+  resetMemberPassword: (memberId: number, adminPassword: string, reason = "") =>
+    request<{
+      ok: boolean;
+      member: string;
+      temp_password: string;
+      temp_password_expires_at: string;
+    }>(`/team/${memberId}/password`, {
       method: "PUT",
-      body: JSON.stringify({ new_password: newPassword }),
+      body: JSON.stringify({ admin_password: adminPassword, reason }),
+    }),
+  memberHandover: (memberId: number) =>
+    request<import("@/types/ip").MemberHandoverSummary>(`/team/${memberId}/handover`),
+  handoverMember: (memberId: number, toMemberId: number, disable: boolean) =>
+    request<import("@/types/ip").MemberHandoverResult>(`/team/${memberId}/handover`, {
+      method: "POST",
+      body: JSON.stringify({ to_member_id: toMemberId, disable }),
+    }),
+  forceLogoutMember: (memberId: number) =>
+    request<{ ok: boolean; revoked: number }>(`/team/${memberId}/sessions`, {
+      method: "DELETE",
     }),
   asset: (id: number) => request<AssetDetail>(`/assets/${id}`),
   createAsset: (payload: AssetCreateInput) =>
@@ -193,6 +318,19 @@ export const api = {
     request<{ items: AssetTransition[] }>(`/assets/${id}/transitions`),
   applyTransition: (id: number, payload: TransitionInput) =>
     request<AssetDetail>(`/assets/${id}/transitions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  handleOverdue: (
+    id: number,
+    payload: {
+      action: "延期" | "已处理" | "转失效" | "指派跟进";
+      new_due_on?: string;
+      assignee?: string;
+      note?: string;
+    },
+  ) =>
+    request<AssetDetail>(`/assets/${id}/overdue-handle`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -272,11 +410,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateDeadline: (id: number, payload: import("@/types/ip").DeadlineUpdateInput) =>
+    request<import("@/types/ip").DeadlineItem>(`/deadlines/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteDeadline: (id: number) =>
+    request<{ deleted: number }>(`/deadlines/${id}`, { method: "DELETE" }),
+  handleDeadlineOverdue: (id: number, payload: import("@/types/ip").DeadlineOverdueInput) =>
+    request<import("@/types/ip").DeadlineItem>(`/deadlines/${id}/overdue-handle`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  handleDeadline: (id: number, payload: import("@/types/ip").DeadlineHandleInput) =>
+    request<import("@/types/ip").DeadlineItem>(`/deadlines/${id}/handle`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   inviteMember: (payload: TeamMemberInput) =>
     request<TeamMember>("/team", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  // 说明：返回体中的 temp_password / temp_password_expires_at 仅本次响应返回一次
   updateMember: (id: number, payload: TeamMemberInput & { active: boolean }) =>
     request<TeamMember>(`/team/${id}`, {
       method: "PUT",
@@ -320,6 +476,41 @@ export const api = {
   syncRoleMembersFromOwners: (roleId: number) =>
     request<{ message: string; added: number }>(`/team/roles/${roleId}/members/sync-from-owners`, { method: "POST" }),
   team: () => request<TeamPayload>("/team"),
+  updateDefaultPermissions: (features: string[]) =>
+    request<{ features: string[] }>("/team/permission-defaults", {
+      method: "PUT",
+      body: JSON.stringify({ features }),
+    }),
+  updateMemberPermissions: (memberId: number, payload: { mode: "default" | "custom"; features: string[] }) =>
+    request<{
+      ok: boolean;
+      member_id: number;
+      mode: "admin" | "default" | "custom";
+      custom: string[] | null;
+      effective: string[];
+    }>(`/team/${memberId}/permissions`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  createPermissionTemplate: (payload: { name: string; desc: string; features: string[] }) =>
+    request<PermissionTemplate>("/team/permission-templates", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updatePermissionTemplate: (
+    id: string,
+    payload: { name: string; desc: string; features: string[] },
+  ) =>
+    request<PermissionTemplate>(`/team/permission-templates/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePermissionTemplate: (id: string) =>
+    request<{ deleted: string }>(`/team/permission-templates/${id}`, {
+      method: "DELETE",
+    }),
+  auditLogs: (params: { limit?: number; action?: string } = {}) =>
+    request<{ items: AuditLogItem[] }>(`/audit${query(params)}`),
   reviews: (status = "待复核") => request<ReviewPayload>(`/reviews${query({ status })}`),
   decideReview: (id: number, payload: { decision: string; note: string }) =>
     request<{ id: number; status: string }>(`/reviews/${id}/decision`, {
@@ -330,12 +521,27 @@ export const api = {
     request<ChatPayload>("/ai/chat", { method: "POST", body: JSON.stringify(payload) }),
   aiConfig: () => request<AiConfig>("/ai/config"),
   conversations: () =>
-    request<{ items: ConversationSummary[]; model: string; configured: boolean }>(
-      "/ai/conversations",
-    ),
-  createConversation: (payload: { title?: string; asset_id?: number | null }) =>
+    request<{
+      items: ConversationSummary[];
+      groups: string[];
+      model: string;
+      configured: boolean;
+    }>("/ai/conversations"),
+  createConversation: (payload: {
+    title?: string;
+    asset_id?: number | null;
+    group?: string;
+  }) =>
     request<ConversationSummary>("/ai/conversations", {
       method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateConversation: (
+    id: number,
+    payload: { title?: string; group?: string; pinned?: boolean },
+  ) =>
+    request<ConversationSummary>(`/ai/conversations/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   conversation: (id: number) => request<ConversationDetail>(`/ai/conversations/${id}`),
@@ -345,16 +551,17 @@ export const api = {
       throw new Error(`删除失败：${response.status}`);
     }
   },
-  sendMessage: (id: number, content: string) =>
+  sendMessage: (id: number, content: string, model?: string) =>
     request<{
       conversation_id: number;
       title: string;
       mode: string;
+      model?: string;
       user: ConversationMessage;
       assistant: ConversationMessage;
     }>(`/ai/conversations/${id}/messages`, {
       method: "POST",
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, ...(model ? { model } : {}) }),
     }),
   uploadDocument: async (assetId: number, file: File, category = "技术交底书") => {
     const form = new FormData();
@@ -464,6 +671,29 @@ export const api = {
       throw new Error(`删除失败：${response.status}`);
     }
   },
+  // ------------------------------------------------------------------
+  // 进展地图：自主进展事件
+  // ------------------------------------------------------------------
+  listProgressEvents: (assetId: number) =>
+    request<{ items: ProgressEvent[] }>(`/assets/${assetId}/progress-events`),
+  createProgressEvent: (assetId: number, payload: ProgressEventInput) =>
+    request<ProgressEvent>(`/assets/${assetId}/progress-events`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProgressEvent: (
+    assetId: number,
+    eventId: number,
+    payload: Partial<ProgressEventInput>,
+  ) =>
+    request<ProgressEvent>(`/assets/${assetId}/progress-events/${eventId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteProgressEvent: (assetId: number, eventId: number) =>
+    requestNoContent(`/assets/${assetId}/progress-events/${eventId}`, {
+      method: "DELETE",
+    }),
   /** 按字段导出案件 ZIP（Excel + HTML 可视化报告 + PNG 图表） */
   exportAssets: async (payload: {
     fields: string[];
@@ -474,6 +704,10 @@ export const api = {
     center: string;
     owner: string;
     agency: string;
+    legal_status?: string;
+    date_field?: string;
+    date_from?: string;
+    date_to?: string;
     /** 是否启用 AI 分析导出（调用大模型，额外耗时约 30~90 秒） */
     use_ai?: boolean;
     /** 可选：AI 分析的自定义要求，追加到默认分析规则之上 */
@@ -511,6 +745,37 @@ export const api = {
     return { aiReport };
   },
 
+  /** 局部导出：仅导出勾选案件的纯 Excel 表格（无图表与 AI 分析） */
+  exportSelection: async (ids: number[], fields: string[]): Promise<void> => {
+    const response = await fetch(`${BASE}/assets/export-selection`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ ids, fields }),
+    });
+    if (!response.ok) {
+      let detail = "";
+      try {
+        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+      } catch {
+        detail = "";
+      }
+      throw new Error(detail || `局部导出失败：${response.status}`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    link.download = `局部导出_${stamp}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  },
+
   communicationFileUrl: (assetId: number, logId: number) =>
     `${BASE}/assets/${assetId}/communications/${logId}/file`,
 };
@@ -528,7 +793,7 @@ async function requestNoContent(path: string, init: RequestInit): Promise<void> 
     } catch {
       detail = "";
     }
-    throw new Error(detail || `请求失败：${response.status}`);
+    throw new Error(normalizeError(response.status, detail));
   }
 }
 
@@ -569,4 +834,55 @@ export const notifyApi = {
   },
   deleteAllDeliveries: () =>
     request<{ deleted: number }>("/notify/deliveries", { method: "DELETE" }),
+};
+
+/** 待办中心：案件驱动的统一待办、复核决策、标签与规则配置。 */
+export interface TodoQuery {
+  view?: string;
+  status?: string;
+  source_type?: string;
+  asset_id?: number;
+  tag?: string;
+  keyword?: string;
+  due_range?: string;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export const todoApi = {
+  list: (params: TodoQuery = {}) => request<TodoPage>(`/todos${query(params)}`),
+  summary: () => request<Record<string, number>>("/todos/summary"),
+  detail: (id: number) => request<TodoDetail>(`/todos/${id}`),
+  create: (payload: TodoCreateInput) =>
+    request<TodoDetail>("/todos", { method: "POST", body: JSON.stringify(payload) }),
+  patch: (id: number, payload: TodoPatch) =>
+    request<TodoDetail>(`/todos/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteTodo: (id: number) => requestNoContent(`/todos/${id}`, { method: "DELETE" }),
+  batch: (payload: TodoBatchInput) =>
+    request<{ updated: number }>("/todos/batch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  decide: (id: number, payload: TodoDecision) =>
+    request<{ todo_id: number; status: string; review_status: string; stage: string }>(
+      `/todos/${id}/decision`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  tags: () => request<{ items: TodoTag[] }>("/todo-tags"),
+  saveTag: (payload: TodoTagInput, id?: number) =>
+    request<TodoTag>(id ? `/todo-tags/${id}` : "/todo-tags", {
+      method: id ? "PATCH" : "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteTag: (id: number) => requestNoContent(`/todo-tags/${id}`, { method: "DELETE" }),
+  rules: () => request<TodoRulesConfig>("/settings/todo-rules"),
+  saveRules: (payload: TodoRulesConfig) =>
+    request<TodoRulesConfig>("/settings/todo-rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 };

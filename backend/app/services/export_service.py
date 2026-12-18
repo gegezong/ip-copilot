@@ -6,7 +6,7 @@ import json
 import re
 import zipfile
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -73,6 +73,10 @@ def _collect_rows(session, payload) -> list[dict]:
         center=payload.center or "",
         owner=payload.owner or "",
         agency=payload.agency or "",
+        legal_status=payload.legal_status or "",
+        date_field=payload.date_field or "",
+        date_from=payload.date_from,
+        date_to=payload.date_to,
         page=1,
         page_size=100000,
     )
@@ -140,6 +144,12 @@ def _build_xlsx(rows: list[dict], fields: list[str], stats: dict) -> bytes:
             cell.font = Font(name="微软雅黑", size=10)
             if key == "fee_amount":
                 cell.number_format = "#,##0.00"
+
+    # 局部导出（stats 为 None）仅输出数据表，不含可视化图表页
+    if stats is None:
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        return buffer.getvalue()
 
     # 可视化图表页：左侧写统计表，右侧放原生 Excel 图表
     ws2 = wb.create_sheet("可视化图表")
@@ -406,7 +416,9 @@ async def generate_analysis(session, payload) -> dict | None:
     ]
     # 明细瘦身：思考模型面对大输入会长时间思考，统计已是全量口径，
     # 明细仅保留代表性案件（进行中 > 已授权 > 其他，至多 50 条）以控制输入规模
-    _stage_priority = {"撰写中": 0, "审核中": 0, "待提交": 0, "提交跟进": 0, "已授权": 1}
+    _stage_priority = {
+        "撰写中": 0, "审核中": 0, "待提交": 0, "提交跟进": 0, "已受理": 0, "待答复": 0, "已授权": 1,
+    }
     digest.sort(key=lambda item: _stage_priority.get(item.get("stage"), 2))
     digest = digest[:50]
     user_text = (
@@ -859,3 +871,19 @@ def export_assets(session, payload, analysis: dict | None = None) -> tuple[bytes
 
     _ = quote  # 保留导入供路由层使用提示
     return buffer.getvalue(), zip_name
+
+
+def export_selection(session, ids: list[int], fields: list[str]) -> tuple[bytes, str]:
+    """局部导出：仅导出勾选案件的纯 Excel 数据表，不含图表页与 AI 分析。
+
+    所选案件不存在或已全部被删除时抛出 LookupError，由路由层转为 404。
+    """
+    resolved = _resolve_fields(fields)
+    result = ip_service.list_assets(session, asset_ids=ids, page=1, page_size=len(ids) + 1)
+    rows = result["items"]
+    if not rows:
+        raise LookupError("所选案件不存在或已被删除")
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    content = _build_xlsx(rows, resolved, None)
+    return content, f"局部导出_{stamp}.xlsx"

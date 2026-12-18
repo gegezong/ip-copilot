@@ -106,6 +106,10 @@ def test_commit_selected_rows_creates_assets(client: TestClient, tmp_path: Path)
     names = {item["name"] for item in listing["items"]}
     assert {"导入向导专利A", "导入向导专利B"} <= names
 
+    # B 行无授权号 -> 阶段「待提交」，导入后自动派发复核事项
+    pending = client.get("/api/v1/reviews", params={"status": "待复核"}).json()["items"]
+    assert [item["asset_name"] for item in pending] == ["导入向导专利B"]
+
 
 def test_duplicate_skip_and_update(client: TestClient, tmp_path: Path) -> None:
     created = client.post(
@@ -200,3 +204,73 @@ def test_legacy_one_step_import_still_works(client: TestClient, tmp_path: Path) 
     assert body["created"] == 2
     assert body["sheets"][0]["name"] == "知识产权汇总表-达利"
     assert client.get("/api/v1/assets").json()["total"] == 2
+
+
+def test_import_does_not_write_company_names_as_center(client: TestClient, tmp_path: Path) -> None:
+    rows = [
+        {
+            "知识产权名称": "研发线归集专利",
+            "类别": "发明专利",
+            "申请号": "AP-DEV-1",
+            "申请日": "2026-01-10",
+            "所属中心": "研发线",
+        },
+        {
+            "知识产权名称": "公司名误填中心专利",
+            "类别": "发明专利",
+            "申请号": "AP-DEV-2",
+            "申请日": "2026-01-11",
+            "所属中心": "达利",
+        },
+        {
+            "知识产权名称": "正常申请中心专利",
+            "类别": "发明专利",
+            "申请号": "AP-DEV-3",
+            "申请日": "2026-01-12",
+            "所属中心": "AT",
+        },
+    ]
+    path = _workbook(tmp_path / "center.xlsx", {"申请中专利": rows})
+    preview = _preview(client, path)
+    by_name = {row["name"]: row for row in preview["rows"]}
+
+    assert by_name["研发线归集专利"]["center"] == ""
+    assert by_name["研发线归集专利"]["company"] == "达峪"
+    assert by_name["公司名误填中心专利"]["center"] == ""
+    assert by_name["公司名误填中心专利"]["company"] == "达利"
+    assert by_name["正常申请中心专利"]["center"] == "AT"
+
+
+def test_import_does_not_write_company_names_as_center(client: TestClient, tmp_path: Path) -> None:
+    rows = [
+        {
+            "知识产权名称": "研发线归集专利",
+            "类别": "发明专利",
+            "申请号": "AP-DEV-1",
+            "申请日": "2026-01-10",
+            "所属中心": "研发线",
+        },
+        {
+            "知识产权名称": "公司名误填中心专利",
+            "类别": "发明专利",
+            "申请号": "AP-DEV-2",
+            "申请日": "2026-01-11",
+            "所属中心": "达利",
+        },
+        {
+            "知识产权名称": "正常申请中心专利",
+            "类别": "发明专利",
+            "申请号": "AP-DEV-3",
+            "申请日": "2026-01-12",
+            "所属中心": "AT",
+        },
+    ]
+    path = _workbook(tmp_path / "center.xlsx", {"申请中专利": rows})
+    preview = _preview(client, path)
+    by_name = {row["name"]: row for row in preview["rows"]}
+
+    assert by_name["研发线归集专利"]["center"] == ""
+    assert by_name["研发线归集专利"]["company"] == "达峪"
+    assert by_name["公司名误填中心专利"]["center"] == ""
+    assert by_name["公司名误填中心专利"]["company"] == "达利"
+    assert by_name["正常申请中心专利"]["center"] == "AT"

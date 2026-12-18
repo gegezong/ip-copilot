@@ -1,6 +1,9 @@
 """系统设置：字段字典、流程阶段与年费预警规则。"""
 
 import json
+import re
+from copy import deepcopy
+from urllib.parse import urlparse
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -23,31 +26,60 @@ GROUP_COLUMN = {
 # 归档阶段：不参与进行中流转，但保留在阶段字典中供展示与筛选
 CLOSED_STAGES = ("已授权", "已驳回", "已失效")
 
-DEFAULT_DICTS: dict[str, list[tuple[str, str, str]]] = {
+# (name, color, hint, parent_name)；parent_name 仅 center 组使用
+DEFAULT_DICTS: dict[str, list[tuple[str, str, str, str]]] = {
     "ip_type": [
-        ("发明专利", "#4a7796", ""),
-        ("实用新型", "#3f8a63", ""),
-        ("外观设计", "#bf7f5c", ""),
-        ("软件著作权", "#8574a8", ""),
+        ("发明专利", "#4a7796", "", ""),
+        ("实用新型", "#3f8a63", "", ""),
+        ("外观设计", "#bf7f5c", "", ""),
+        ("软件著作权", "#8574a8", "", ""),
     ],
     "legal_status": [
-        ("待核实", "#94a298", "状态需与官方核对"),
-        ("申请中", "#c2a878", "申请文件递交中"),
-        ("已受理", "#4a7796", "官方已受理待审"),
-        ("有效", "#3f8a63", "授权且维持有效"),
-        ("被驳回", "#b4544a", "审查未通过"),
-        ("失效", "#c9cdc4", "未缴年费或主动放弃"),
+        # 对齐国知局公示口径；「未提交」为唯一内部前置状态（案件尚未递交官方）
+        ("未提交", "#94a298", "尚未递交官方，内部在办", ""),
+        ("申请中", "#c2a878", "申请文件已递交待受理", ""),
+        ("已受理", "#4a7796", "官方已受理待审", ""),
+        ("公开", "#5f8fae", "发明专利申请公布", ""),
+        ("实质审查", "#6f7fae", "发明专利实质审查中", ""),
+        ("授权", "#3f8a63", "授予专利权且维持有效", ""),
+        ("驳回", "#b4544a", "审查未通过", ""),
+        ("视为撤回", "#b4845c", "未缴费或未答复视为撤回", ""),
+        ("主动撤回", "#a08c78", "申请人主动撤回申请", ""),
+        ("放弃", "#8f8a80", "声明放弃专利权", ""),
+        ("未缴年费终止", "#c9cdc4", "年费逾期专利权终止", ""),
+        ("期限届满终止", "#9aa39b", "保护期限届满自然终止", ""),
+        ("无效", "#8b5e52", "无效宣告成立", ""),
     ],
     "stage": [
-        ("草稿", "", "尚未正式提交，可继续补充"),
-        ("撰写中", "", "完善申请文件与技术交底"),
-        ("审核中", "", "等待复核与反馈"),
-        ("待提交", "", "材料齐备，准备递交"),
-        ("提交跟进", "", "等待受理与官方回执"),
-        ("已受理", "", "官方已受理，进入审查程序"),
-        ("已授权", "", "已完成授权"),
-        ("已驳回", "", "审查未通过"),
-        ("已失效", "", "不再维持"),
+        ("草稿", "", "尚未正式提交，可继续补充", ""),
+        ("撰写中", "", "完善申请文件与技术交底", ""),
+        ("审核中", "", "等待复核与反馈", ""),
+        ("待提交", "", "材料齐备，准备递交", ""),
+        ("提交跟进", "", "等待受理与官方回执", ""),
+        ("已受理", "", "官方已受理，进入审查程序", ""),
+        ("待答复", "", "收到审查意见/补正通知，准备答复材料", ""),
+        ("已授权", "", "已完成授权", ""),
+        ("已驳回", "", "审查未通过", ""),
+        ("已失效", "", "不再维持", ""),
+    ],
+    # 一级公司（全部公司）
+    "company": [
+        ("达利", "", "", ""),
+        ("达峪", "", "", ""),
+        ("誉依", "", "", ""),
+    ],
+    # 二级公司 / 申请中心：parent_name 指向所属一级公司
+    "center": [
+        ("AT", "", "达利申请中心", "达利"),
+        ("GB", "", "达利申请中心", "达利"),
+        ("KN", "", "达利申请中心", "达利"),
+    ],
+    "agency": [
+        ("知见", "", "", ""),
+        ("九洲", "", "", ""),
+        ("杭诚", "", "", ""),
+        ("华进知识产权", "", "", ""),
+        ("中科专利商标", "", "", ""),
     ],
 }
 
@@ -61,17 +93,19 @@ DEFAULT_ANNUAL_FEE = {
 }
 
 WORKFLOW_POLICY_KEY = "workflow_policy"
-# 流程阶段 -> 法律状态。法律状态完全由阶段推导，不再支持人工指定。
+# 流程阶段 -> 建议法律状态（对齐官方口径的推荐值）。
+# 推进阶段时作为默认值带出，可单独修改；历史键名 stage_status_map 保持不变以兼容旧配置。
 DEFAULT_STAGE_STATUS_MAP = {
-    "草稿": "待核实",
-    "撰写中": "待核实",
-    "审核中": "待核实",
-    "待提交": "待核实",
+    "草稿": "未提交",
+    "撰写中": "未提交",
+    "审核中": "未提交",
+    "待提交": "未提交",
     "提交跟进": "申请中",
     "已受理": "已受理",
-    "已授权": "有效",
-    "已驳回": "被驳回",
-    "已失效": "失效",
+    "待答复": "实质审查",
+    "已授权": "授权",
+    "已驳回": "驳回",
+    "已失效": "未缴年费终止",
 }
 # 兼容旧配置键：原「归档阶段映射」并入新的阶段映射
 LEGACY_CLOSE_MAP_KEY = "close_status_map"
@@ -84,49 +118,478 @@ DEFAULT_WORKFLOW_POLICY = {
     "stage_status_map": dict(DEFAULT_STAGE_STATUS_MAP),
 }
 
+# 概览页「常用工具与网站」：分组 + 站点（名称 / 悬浮说明 / 链接）
+USEFUL_LINKS_KEY = "useful_links"
+USEFUL_LINK_TONES = ("green", "blue", "amber", "violet")
+DEFAULT_USEFUL_LINKS: list[dict] = [
+    {
+        "key": "official",
+        "title": "官方办理与查询",
+        "subtitle": "国家知识产权局权威入口，办理、检索、缴费一站直达",
+        "icon": "doc",
+        "tone": "green",
+        "links": [
+            {"name": "国家知识产权局", "desc": "政策公告、专利法规与审查指南", "url": "https://www.cnipa.gov.cn"},
+            {"name": "专利业务办理系统", "desc": "申请递交、缴费、复审无效在线办理", "url": "https://cponline.cnipa.gov.cn"},
+            {"name": "专利检索及分析系统", "desc": "官方免费检索（PSS），支持多维分析", "url": "https://pss-system.cponline.cnipa.gov.cn"},
+            {"name": "多国专利审查信息查询", "desc": "中国及多国专利审查状态查询", "url": "https://cpquery.cponline.cnipa.gov.cn"},
+            {"name": "中国专利公布公告", "desc": "公布公告文本查询与下载", "url": "http://epub.cnipa.gov.cn"},
+            {"name": "国家知识产权公共服务平台", "desc": "代理机构公示、数据资源与办事指南", "url": "https://ggfw.cnipa.gov.cn"},
+        ],
+    },
+    {
+        "key": "search",
+        "title": "专利检索与分析",
+        "subtitle": "第三方数据库，查新、竞品监控与专利布局分析",
+        "icon": "search",
+        "tone": "blue",
+        "links": [
+            {"name": "佰腾网", "desc": "全球专利检索与法律状态查询", "url": "https://www.baiten.cn"},
+            {"name": "智慧芽 PatSnap", "desc": "全球专利数据库与创新情报", "url": "https://www.zhihuiya.com"},
+            {"name": "incoPat", "desc": "专利检索、分析与竞争情报", "url": "https://www.incopat.com"},
+            {"name": "Patentics", "desc": "语义检索与专利分析平台", "url": "https://www.patentics.com"},
+            {"name": "专利之星", "desc": "免费专利检索与统计分析", "url": "https://cprs.patentstar.com.cn"},
+            {"name": "SOOPAT", "desc": "专利检索、法律状态与批量下载", "url": "http://www.soopat.com"},
+        ],
+    },
+    {
+        "key": "overseas",
+        "title": "海外专利检索",
+        "subtitle": "主要国家与国际组织官方入口，支撑海外布局",
+        "icon": "overview",
+        "tone": "amber",
+        "links": [
+            {"name": "Google Patents", "desc": "全球专利全文检索", "url": "https://patents.google.com"},
+            {"name": "WIPO PATENTSCOPE", "desc": "PCT 国际专利检索", "url": "https://patentscope.wipo.int"},
+            {"name": "Espacenet", "desc": "欧洲专利局全球专利检索", "url": "https://worldwide.espacenet.com"},
+            {"name": "美国 USPTO", "desc": "美国专利商标局检索与业务", "url": "https://www.uspto.gov/patents"},
+            {"name": "日本 J-PlatPat", "desc": "日本特许厅专利检索", "url": "https://www.j-platpat.inpit.go.jp"},
+            {"name": "韩国 KIPRIS", "desc": "韩国工业产权信息检索", "url": "https://www.kipris.or.kr"},
+        ],
+    },
+    {
+        "key": "assist",
+        "title": "企业与辅助工具",
+        "subtitle": "主体核查、商标版权与日常办公查询",
+        "icon": "folder",
+        "tone": "violet",
+        "links": [
+            {"name": "国家企业信用信息公示系统", "desc": "企业工商与信用信息查询", "url": "https://www.gsxt.gov.cn"},
+            {"name": "中国商标网", "desc": "商标注册、公告与状态查询", "url": "https://sbj.cnipa.gov.cn"},
+            {"name": "中国版权保护中心", "desc": "软件著作权登记与查询", "url": "https://www.ccopyright.com.cn"},
+            {"name": "企查查", "desc": "企业与知识产权信息聚合查询", "url": "https://www.qcc.com"},
+            {"name": "天眼查", "desc": "企业关系与工商信息查询", "url": "https://www.tianyancha.com"},
+        ],
+    },
+]
+
 DEFAULT_TEMPLATES: list[tuple[str, str, list[str]]] = [
     (
         "标准发明专利流程",
         "适用于发明专利申请：从撰写到授权的默认阶段序列。",
-        ["草稿", "撰写中", "审核中", "待提交", "提交跟进", "已授权"],
+        ["草稿", "撰写中", "审核中", "待提交", "提交跟进", "待答复", "已授权"],
     ),
     (
         "实用新型快速流程",
         "实用新型与外观设计等周期较短的申请。",
-        ["撰写中", "审核中", "待提交", "提交跟进", "已授权"],
+        ["撰写中", "审核中", "待提交", "提交跟进", "待答复", "已授权"],
     ),
     (
         "软件著作权登记流程",
-        "软著登记材料准备与提交。",
-        ["撰写中", "待提交", "提交跟进", "已授权"],
+        "软著登记材料准备与提交（补正时进入待答复）。",
+        ["撰写中", "待提交", "提交跟进", "待答复", "已授权"],
     ),
 ]
+
+# ---------------------------------------------------------------------------
+# 待办中心规则配置
+# ---------------------------------------------------------------------------
+
+TODO_RULES_KEY = "todo_rules"
+
+DEFAULT_TODO_RULES: dict = {
+    "enabled": True,
+    "default_due_days": 3,
+    "require_all_checklist": True,
+    "auto_back_stage_on_return": False,
+    "checklists": {
+        "spec_claims": [
+            "说明书与权利要求书的保护范围一致",
+            "技术方案、实施方式与术语表述已核对",
+            "独立权利要求、从属关系与引用无误",
+        ],
+        "submit_docs": [
+            "提交文件与文件清单一致",
+            "申请主体与发明人信息已核对",
+            "已确认收件及后续办理时间",
+        ],
+    },
+    "rules": [
+        {
+            "key": "review_on_audit",
+            "name": "进入审核中派发复核",
+            "enabled": True,
+            "event": "stage_changed",
+            "conditions": {"to_stage": ["审核中"]},
+            "action": {
+                "type": "create_review",
+                "title": "说明书与权利要求复核",
+                "checklist_key": "spec_claims",
+                "reviewer": "admin_role",
+                "due": {"mode": "asset_due", "fallback_days": 3},
+                "priority": "高",
+            },
+            "dedupe": "review:{asset_id}:审核中:{rule_key}",
+        },
+        {
+            "key": "review_on_ready",
+            "name": "进入待提交派发提交材料复核",
+            "enabled": True,
+            "event": "stage_changed",
+            "conditions": {"to_stage": ["待提交"]},
+            "action": {
+                "type": "create_review",
+                "title": "提交材料复核",
+                "checklist_key": "submit_docs",
+                "reviewer": "admin_role",
+                "due": {"mode": "asset_due", "fallback_days": 3},
+                "priority": "高",
+            },
+            "dedupe": "review:{asset_id}:待提交:{rule_key}",
+        },
+        {
+            "key": "close_review_on_pass",
+            "name": "复核通过后关闭当前待办",
+            "enabled": True,
+            "event": "review_decided",
+            "conditions": {"decision": ["通过复核"]},
+            "action": {"type": "close_todos", "source_type": "review"},
+            "dedupe": "",
+        },
+        {
+            "key": "correction_on_return",
+            "name": "复核退回后生成补正任务",
+            "enabled": True,
+            "event": "review_decided",
+            "conditions": {"decision": ["退回修改"]},
+            "action": {
+                "type": "combo",
+                "steps": [
+                    {"type": "close_todos", "source_type": "review"},
+                    {
+                        "type": "create_task",
+                        "title": "按复核意见补正材料",
+                        "assignee": "asset_owner",
+                        "due": {"mode": "fixed_days", "days": 3},
+                        "priority": "高",
+                        "kind": "材料准备",
+                    },
+                ],
+            },
+            "dedupe": "correction:{asset_id}:{source_id}:{rule_key}",
+        },
+        {
+            "key": "close_on_archive",
+            "name": "案件归档时关闭全部待办",
+            "enabled": True,
+            "event": "stage_changed",
+            "conditions": {"to_stage": list(CLOSED_STAGES)},
+            "action": {"type": "close_all"},
+            "dedupe": "",
+        },
+        {
+            "key": "sync_on_owner_change",
+            "name": "负责人变化时同步待办",
+            "enabled": True,
+            "event": "asset_updated",
+            "conditions": {"changed_fields": ["owner"]},
+            "action": {"type": "sync_owner"},
+            "dedupe": "",
+        },
+        {
+            "key": "sync_on_due_change",
+            "name": "期限变化时同步待办",
+            "enabled": True,
+            "event": "asset_updated",
+            "conditions": {"changed_fields": ["due_on"]},
+            "action": {"type": "sync_due"},
+            "dedupe": "",
+        },
+        {
+            "key": "response_on_pending",
+            "name": "进入待答复派发审查意见答复任务",
+            "enabled": True,
+            "event": "stage_changed",
+            "conditions": {"to_stage": ["待答复"]},
+            "action": {
+                "type": "create_task",
+                "title": "答复审查意见/补正通知",
+                "assignee": "asset_owner",
+                "due": {"mode": "asset_due", "fallback_days": 15},
+                "priority": "高",
+                "kind": "审查答复",
+            },
+            "dedupe": "response:{asset_id}:待答复:{rule_key}",
+        },
+        {
+            "key": "deadline_warning",
+            "name": "期限进入预警窗口时生成提醒待办",
+            "enabled": True,
+            "event": "deadline_changed",
+            "conditions": {},
+            "action": {
+                "type": "create_task",
+                "title": "期限办理提醒",
+                "source_type": "deadline",
+                "assignee": "asset_owner",
+                "due": {"mode": "source_due"},
+                "priority": "高",
+                "kind": "期限提醒",
+            },
+            "dedupe": "deadline:{source_id}:{rule_key}",
+        },
+    ],
+}
 
 
 class SettingsError(Exception):
     """业务校验失败，消息直接展示给用户。"""
 
 
+# ---------------------------------------------------------------------------
+# 概览页「资产生命周期分布」饼图配置（分组口径 / 名称 / 颜色 / 显示开关）
+# ---------------------------------------------------------------------------
+
+LIFECYCLE_CHART_KEY = "lifecycle_chart"
+LIFECYCLE_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
+# 未归入任何分组的进行中阶段统一落在该兜底块，名称与颜色不可编辑
+LIFECYCLE_OTHER = {"key": "other", "name": "其他进行中", "color": "#9fb39a"}
+DEFAULT_LIFECYCLE_CHART: dict = {
+    "groups": [
+        {
+            "key": "internal",
+            "name": "内部处理",
+            "color": "#c9a45c",
+            "stages": ["草稿", "撰写中", "审核中", "待提交", "待答复"],
+            "visible": True,
+        },
+        {
+            "key": "follow",
+            "name": "提交跟进",
+            "color": "#2e5b45",
+            "stages": ["提交跟进"],
+            "visible": True,
+        },
+        {
+            "key": "official",
+            "name": "官方审查",
+            "color": "#6f96a8",
+            "stages": ["已受理"],
+            "visible": True,
+        },
+    ],
+    "closed": [
+        {"key": "granted", "name": "已授权", "color": "#6f9c7c", "visible": True},
+        {"key": "rejected", "name": "已驳回", "color": "#b4544a", "visible": True},
+        {"key": "expired", "name": "已失效", "color": "#c9cdc4", "visible": True},
+    ],
+}
+
+
+def lifecycle_stage_pool(session: Session) -> list[str]:
+    """可归入进行中分组的阶段：全部非归档阶段（含草稿）。"""
+    closed = set(closed_stages(session))
+    return [name for name in stage_names(session, enabled_only=False) if name not in closed]
+
+
+def _normalize_lifecycle_chart(stored: object) -> dict:
+    """把已存配置与默认结构合并，保证前端拿到的字段完整。"""
+    default = deepcopy(DEFAULT_LIFECYCLE_CHART)
+    if not isinstance(stored, dict):
+        return default
+    raw_groups = stored.get("groups")
+    if isinstance(raw_groups, list) and raw_groups:
+        groups: list[dict] = []
+        for index, item in enumerate(raw_groups):
+            if not isinstance(item, dict):
+                continue
+            base = default["groups"][min(index, len(default["groups"]) - 1)]
+            stages = item.get("stages")
+            groups.append(
+                {
+                    "key": str(item.get("key") or base["key"] or f"group-{index + 1}"),
+                    "name": str(item.get("name") or base["name"]),
+                    "color": str(item.get("color") or base["color"]),
+                    "stages": [str(stage) for stage in stages] if isinstance(stages, list) else [],
+                    "visible": bool(item.get("visible", True)),
+                }
+            )
+        if groups:
+            default["groups"] = groups
+    raw_closed = stored.get("closed")
+    if isinstance(raw_closed, list):
+        by_name = {
+            str(item.get("name")): item for item in raw_closed if isinstance(item, dict)
+        }
+        closed: list[dict] = []
+        for base in default["closed"]:
+            item = by_name.get(base["name"])
+            if item is None:
+                closed.append(base)
+                continue
+            closed.append(
+                {
+                    "key": base["key"],
+                    "name": base["name"],
+                    "color": str(item.get("color") or base["color"]),
+                    "visible": bool(item.get("visible", True)),
+                }
+            )
+        default["closed"] = closed
+    return default
+
+
+def get_lifecycle_chart(session: Session) -> dict:
+    """读取生命周期分布图配置；缺失或损坏时回退内置默认。"""
+    ensure_defaults(session)
+    config = session.get(SystemConfig, LIFECYCLE_CHART_KEY)
+    if config is None:
+        return deepcopy(DEFAULT_LIFECYCLE_CHART)
+    try:
+        stored = json.loads(config.value)
+    except json.JSONDecodeError:
+        return deepcopy(DEFAULT_LIFECYCLE_CHART)
+    return _normalize_lifecycle_chart(stored)
+
+
+def update_lifecycle_chart(session: Session, payload: dict) -> dict:
+    """整体保存生命周期分布图配置，校验名称、颜色与阶段归属。"""
+    if not isinstance(payload, dict):
+        raise SettingsError("分布图配置格式不正确")
+    pool = lifecycle_stage_pool(session)
+    closed_names = list(CLOSED_STAGES)
+    reserved_names = {LIFECYCLE_OTHER["name"], *closed_names}
+
+    raw_groups = payload.get("groups")
+    if not isinstance(raw_groups, list) or not raw_groups:
+        raise SettingsError("至少需要保留一个进行中分组")
+    if len(raw_groups) > 6:
+        raise SettingsError("进行中分组最多 6 个")
+
+    cleaned_groups: list[dict] = []
+    seen_names: set[str] = set()
+    stage_owner: dict[str, str] = {}
+    for index, item in enumerate(raw_groups):
+        if not isinstance(item, dict):
+            raise SettingsError(f"第 {index + 1} 个分组格式不正确")
+        name = str(item.get("name") or "").strip()
+        if not name:
+            raise SettingsError(f"第 {index + 1} 个分组缺少名称")
+        if len(name) > 16:
+            raise SettingsError(f"分组名称「{name[:16]}…」过长，最多 16 个字")
+        if name in seen_names:
+            raise SettingsError(f"分组名称「{name}」重复")
+        if name in reserved_names:
+            raise SettingsError(f"分组名称「{name}」与系统保留名称冲突")
+        seen_names.add(name)
+
+        color = str(item.get("color") or "").strip()
+        if not re.match(LIFECYCLE_COLOR_PATTERN, color):
+            raise SettingsError(f"分组「{name}」的颜色格式无效，需为 #RRGGBB")
+        stages_raw = item.get("stages")
+        if not isinstance(stages_raw, list):
+            raise SettingsError(f"分组「{name}」的阶段列表格式不正确")
+        stages: list[str] = []
+        for stage in stages_raw:
+            stage_name = str(stage).strip()
+            if stage_name not in pool:
+                raise SettingsError(f"阶段「{stage_name}」不存在或属于归档阶段，不能归入分组")
+            if stage_name in stages:
+                continue
+            owner = stage_owner.get(stage_name)
+            if owner is not None:
+                raise SettingsError(f"阶段「{stage_name}」同时归入了「{owner}」与「{name}」")
+            stage_owner[stage_name] = name
+            stages.append(stage_name)
+        cleaned_groups.append(
+            {
+                "key": str(item.get("key") or "").strip() or f"group-{index + 1}",
+                "name": name,
+                "color": color.lower(),
+                "stages": stages,
+                "visible": bool(item.get("visible", True)),
+            }
+        )
+
+    raw_closed = payload.get("closed")
+    closed_list = raw_closed if isinstance(raw_closed, list) else []
+    stored_closed = {
+        str(item.get("name")): item for item in closed_list if isinstance(item, dict)
+    }
+    cleaned_closed: list[dict] = []
+    for base in DEFAULT_LIFECYCLE_CHART["closed"]:
+        item = stored_closed.get(base["name"], {})
+        color = str(item.get("color") or base["color"]).strip()
+        if not re.match(LIFECYCLE_COLOR_PATTERN, color):
+            raise SettingsError(f"「{base['name']}」的颜色格式无效，需为 #RRGGBB")
+        cleaned_closed.append(
+            {
+                "key": base["key"],
+                "name": base["name"],
+                "color": color.lower(),
+                "visible": bool(item.get("visible", True)),
+            }
+        )
+
+    if not any(group["visible"] for group in cleaned_groups) and not any(
+        item["visible"] for item in cleaned_closed
+    ):
+        raise SettingsError("至少需要保留一个显示的版块")
+
+    cleaned = {"groups": cleaned_groups, "closed": cleaned_closed}
+    config = session.get(SystemConfig, LIFECYCLE_CHART_KEY)
+    value = json.dumps(cleaned, ensure_ascii=False)
+    if config is None:
+        session.add(SystemConfig(key=LIFECYCLE_CHART_KEY, value=value))
+    else:
+        config.value = value
+    session.commit()
+    return get_lifecycle_chart(session)
+
+
 def ensure_defaults(session: Session) -> None:
-    """首次访问时写入默认字典与默认年费规则（幂等）。"""
-    existing = session.scalar(select(func.count()).select_from(DictOption)) or 0
-    if not existing:
-        for group, rows in DEFAULT_DICTS.items():
-            for order, (name, color, hint) in enumerate(rows):
-                session.add(
-                    DictOption(
-                        group=group,
-                        name=name,
-                        color=color,
-                        hint=hint,
-                        sort_order=order,
-                        enabled=True,
-                    )
+    """按分组补齐默认字典与默认年费规则（幂等）。
+
+    逐组判断而非整表判断：老库已有类别/状态/阶段字典时，新增的公司与代理组别仍会被初始化。
+    """
+    existing_groups = set(session.scalars(select(DictOption.group).distinct()).all())
+    for group, rows in DEFAULT_DICTS.items():
+        if group in existing_groups:
+            continue
+        for order, (name, color, hint, parent) in enumerate(rows):
+            session.add(
+                DictOption(
+                    group=group,
+                    name=name,
+                    color=color,
+                    hint=hint,
+                    parent_name=parent,
+                    sort_order=order,
+                    enabled=True,
                 )
+            )
     config = session.get(SystemConfig, ANNUAL_FEE_KEY)
     if config is None:
         session.add(
             SystemConfig(key=ANNUAL_FEE_KEY, value=json.dumps(DEFAULT_ANNUAL_FEE, ensure_ascii=False))
+        )
+    links_config = session.get(SystemConfig, USEFUL_LINKS_KEY)
+    if links_config is None:
+        session.add(
+            SystemConfig(
+                key=USEFUL_LINKS_KEY,
+                value=json.dumps(DEFAULT_USEFUL_LINKS, ensure_ascii=False),
+            )
         )
     policy_config = session.get(SystemConfig, WORKFLOW_POLICY_KEY)
     if policy_config is None:
@@ -134,6 +597,22 @@ def ensure_defaults(session: Session) -> None:
             SystemConfig(
                 key=WORKFLOW_POLICY_KEY,
                 value=json.dumps(DEFAULT_WORKFLOW_POLICY, ensure_ascii=False),
+            )
+        )
+    todo_rules_config = session.get(SystemConfig, TODO_RULES_KEY)
+    if todo_rules_config is None:
+        session.add(
+            SystemConfig(
+                key=TODO_RULES_KEY,
+                value=json.dumps(DEFAULT_TODO_RULES, ensure_ascii=False),
+            )
+        )
+    lifecycle_config = session.get(SystemConfig, LIFECYCLE_CHART_KEY)
+    if lifecycle_config is None:
+        session.add(
+            SystemConfig(
+                key=LIFECYCLE_CHART_KEY,
+                value=json.dumps(DEFAULT_LIFECYCLE_CHART, ensure_ascii=False),
             )
         )
     template_count = session.scalar(select(func.count()).select_from(WorkflowTemplate)) or 0
@@ -168,6 +647,7 @@ def _dict_payload(session: Session, group: str) -> list[dict]:
             "name": row.name,
             "color": row.color,
             "hint": row.hint,
+            "parent_name": row.parent_name,
             "sort_order": index,
             "enabled": row.enabled,
             "usage_count": usage.get(row.name, 0),
@@ -231,7 +711,10 @@ def get_workflow_policy(session: Session) -> dict:
 def resolve_legal_status(
     session: Session, stage: str, fallback: str = ""
 ) -> str:
-    """按「阶段 -> 法律状态」映射推导法律状态；未配置时沿用 fallback。"""
+    """按「阶段 -> 建议法律状态」映射给出建议值；未配置时沿用 fallback。
+
+    法律状态与流程阶段已解耦：这里只提供推进时的默认值，允许单独修改。
+    """
     policy = get_workflow_policy(session)
     mapped = (policy["stage_status_map"].get(stage) or "").strip()
     known = set(enabled_options(session, "legal_status"))
@@ -277,6 +760,180 @@ def is_admin(policy: dict, operator: str) -> bool:
     return not admins or operator.strip() in admins
 
 
+# ---------------------------------------------------------------------------
+# 常用工具与网站（概览页快捷入口）
+# ---------------------------------------------------------------------------
+
+
+def get_useful_links(session: Session) -> list[dict]:
+    """读取概览页站点分组；配置缺失或损坏时回退内置默认并补齐。"""
+    ensure_defaults(session)
+    config = session.get(SystemConfig, USEFUL_LINKS_KEY)
+    if config is None:
+        return deepcopy(DEFAULT_USEFUL_LINKS)
+    try:
+        stored = json.loads(config.value)
+    except json.JSONDecodeError:
+        return deepcopy(DEFAULT_USEFUL_LINKS)
+    if not isinstance(stored, list):
+        return deepcopy(DEFAULT_USEFUL_LINKS)
+    return stored
+
+
+def update_useful_links(session: Session, groups: list[dict]) -> list[dict]:
+    """整体保存分组与站点；校验名称、网址协议与分组内重复。"""
+    cleaned: list[dict] = []
+    seen_titles: set[str] = set()
+    for index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            raise SettingsError(f"第 {index + 1} 个分组格式不正确")
+        title = str(group.get("title") or "").strip()
+        if not title:
+            raise SettingsError(f"第 {index + 1} 个分组缺少名称")
+        if title in seen_titles:
+            raise SettingsError(f"分组名称「{title}」重复")
+        seen_titles.add(title)
+        tone = str(group.get("tone") or "green").strip()
+        if tone in USEFUL_LINK_TONES:
+            pass
+        elif re.fullmatch(r"#[0-9a-fA-F]{6}", tone):
+            # 允许色盘「更多颜色」选择的自定义十六进制色
+            tone = tone.lower()
+        else:
+            raise SettingsError(f"分组「{title}」的配色无效")
+        links = group.get("links") or []
+        if not isinstance(links, list):
+            raise SettingsError(f"分组「{title}」的站点列表格式不正确")
+
+        clean_links: list[dict] = []
+        seen_names: set[str] = set()
+        for link_index, link in enumerate(links):
+            if not isinstance(link, dict):
+                raise SettingsError(f"分组「{title}」第 {link_index + 1} 个站点格式不正确")
+            name = str(link.get("name") or "").strip()
+            if not name:
+                raise SettingsError(f"分组「{title}」第 {link_index + 1} 个站点缺少名称")
+            if name in seen_names:
+                raise SettingsError(f"分组「{title}」内站点名称「{name}」重复")
+            seen_names.add(name)
+            url = str(link.get("url") or "").strip()
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise SettingsError(f"站点「{name}」的网址无效，需以 http:// 或 https:// 开头")
+            clean_links.append(
+                {
+                    "name": name,
+                    "desc": str(link.get("desc") or "").strip(),
+                    "url": url,
+                }
+            )
+
+        cleaned.append(
+            {
+                "key": str(group.get("key") or "").strip() or f"group-{index + 1}",
+                "title": title,
+                "subtitle": str(group.get("subtitle") or "").strip(),
+                "icon": str(group.get("icon") or "doc").strip() or "doc",
+                "tone": tone,
+                "links": clean_links,
+            }
+        )
+
+    config = session.get(SystemConfig, USEFUL_LINKS_KEY)
+    value = json.dumps(cleaned, ensure_ascii=False)
+    if config is None:
+        session.add(SystemConfig(key=USEFUL_LINKS_KEY, value=value))
+    else:
+        config.value = value
+    session.commit()
+    return get_useful_links(session)
+
+
+def get_todo_rules(session: Session) -> dict:
+    """读取待办规则配置；缺失或损坏时回退默认并按顶层键合并。"""
+    ensure_defaults(session)
+    config = session.get(SystemConfig, TODO_RULES_KEY)
+    if config is None:
+        return deepcopy(DEFAULT_TODO_RULES)
+    try:
+        stored = json.loads(config.value)
+    except json.JSONDecodeError:
+        return deepcopy(DEFAULT_TODO_RULES)
+    if not isinstance(stored, dict):
+        return deepcopy(DEFAULT_TODO_RULES)
+    merged = deepcopy(DEFAULT_TODO_RULES)
+    merged.update({key: stored[key] for key in DEFAULT_TODO_RULES if key in stored})
+    return merged
+
+
+def update_todo_rules(session: Session, payload: dict) -> dict:
+    """整体保存待办规则配置，按默认结构清洗，保证引擎读取的键都存在。"""
+    if not isinstance(payload, dict):
+        raise SettingsError("规则配置格式不正确")
+    cleaned: dict = deepcopy(DEFAULT_TODO_RULES)
+    cleaned["enabled"] = bool(payload.get("enabled", True))
+    try:
+        cleaned["default_due_days"] = max(1, int(payload.get("default_due_days", 3)))
+    except (ValueError, TypeError):
+        raise SettingsError("默认内部天数必须是正整数")
+    cleaned["require_all_checklist"] = bool(payload.get("require_all_checklist", True))
+    cleaned["auto_back_stage_on_return"] = bool(payload.get("auto_back_stage_on_return", False))
+
+    checklists = payload.get("checklists")
+    if not isinstance(checklists, dict):
+        raise SettingsError("复核要点配置格式不正确")
+    cleaned["checklists"] = {
+        str(key): [str(item).strip() for item in value if str(item).strip()]
+        for key, value in checklists.items()
+        if isinstance(value, list)
+    }
+
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        raise SettingsError("规则列表格式不正确")
+    valid_events = {
+        "asset_created", "asset_updated", "stage_changed", "review_decided",
+        "deadline_changed", "stage_closed",
+    }
+    clean_rules: list[dict] = []
+    seen_keys: set[str] = set()
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        key = str(rule.get("key") or "").strip()
+        if not key or key in seen_keys:
+            continue
+        seen_keys.add(key)
+        event = str(rule.get("event") or "").strip()
+        if event not in valid_events:
+            continue
+        action = rule.get("action")
+        if not isinstance(action, dict) or not str(action.get("type") or "").strip():
+            continue
+        conditions = rule.get("conditions")
+        clean_rules.append(
+            {
+                "key": key,
+                "name": str(rule.get("name") or key).strip(),
+                "enabled": bool(rule.get("enabled", True)),
+                "event": event,
+                "conditions": conditions if isinstance(conditions, dict) else {},
+                "action": action,
+                "dedupe": str(rule.get("dedupe") or "").strip(),
+            }
+        )
+    cleaned["rules"] = clean_rules
+
+    config = session.get(SystemConfig, TODO_RULES_KEY)
+    value = json.dumps(cleaned, ensure_ascii=False)
+    if config is None:
+        session.add(SystemConfig(key=TODO_RULES_KEY, value=value))
+    else:
+        config.value = value
+    session.commit()
+    return cleaned
+
+
 def get_settings(session: Session) -> dict:
     ensure_defaults(session)
     return {
@@ -284,6 +941,9 @@ def get_settings(session: Session) -> dict:
         "annual_fee": get_annual_fee_rule(session),
         "templates": list_templates(session),
         "workflow_policy": get_workflow_policy(session),
+        "useful_links": get_useful_links(session),
+        "todo_rules": get_todo_rules(session),
+        "lifecycle_chart": get_lifecycle_chart(session),
     }
 
 
@@ -297,6 +957,22 @@ def update_dict(session: Session, group: str, items: list[dict]) -> dict:
     if len(set(names)) != len(names):
         raise SettingsError("同一分组内存在重复名称")
 
+    # 二级公司必须挂到已有的一级公司下（名称以已保存的公司字典为准）
+    parents = (
+        [(item.get("parent_name") or "").strip() for item in items]
+        if group == "center"
+        else []
+    )
+    if group == "center":
+        if any(not parent for parent in parents):
+            raise SettingsError("二级公司必须选择所属的一级公司")
+        known_companies = set(
+            session.scalars(select(DictOption.name).where(DictOption.group == "company")).all()
+        )
+        unknown = sorted({parent for parent in parents if parent not in known_companies})
+        if unknown:
+            raise SettingsError(f"所属一级公司「{'、'.join(unknown)}」不存在，请先添加公司")
+
     usage = _usage_counts(session, group)
     existing_rows = session.scalars(
         select(DictOption).where(DictOption.group == group)
@@ -307,6 +983,7 @@ def update_dict(session: Session, group: str, items: list[dict]) -> dict:
     for order, item in enumerate(items):
         row = by_id.get(item["id"]) if item.get("id") else None
         name = item["name"].strip()
+        parent = parents[order] if group == "center" else ""
         if row is None:
             session.add(
                 DictOption(
@@ -314,6 +991,7 @@ def update_dict(session: Session, group: str, items: list[dict]) -> dict:
                     name=name,
                     color=item.get("color", "") or "",
                     hint=item.get("hint", "") or "",
+                    parent_name=parent,
                     sort_order=order,
                     enabled=item.get("enabled", True),
                 )
@@ -328,10 +1006,16 @@ def update_dict(session: Session, group: str, items: list[dict]) -> dict:
             session.query(IpAsset).filter(GROUP_COLUMN[group] == old_name).update(
                 {GROUP_COLUMN[group].key: name}, synchronize_session=False
             )
+            if group == "company":
+                # 一级公司改名：子公司挂着的老名称同步改掉，避免树形结构断链
+                session.query(DictOption).filter(
+                    DictOption.group == "center", DictOption.parent_name == old_name
+                ).update({DictOption.parent_name: name}, synchronize_session=False)
             usage[name] = usage.pop(old_name, 0)
         row.name = name
         row.color = item.get("color", "") or ""
         row.hint = item.get("hint", "") or ""
+        row.parent_name = parent
         row.sort_order = order
         row.enabled = item.get("enabled", True)
         if not row.enabled and usage.get(name, 0) > 0:
@@ -343,6 +1027,16 @@ def update_dict(session: Session, group: str, items: list[dict]) -> dict:
             continue
         if usage.get(row.name, 0) > 0:
             raise SettingsError(f"「{row.name}」仍被 {usage[row.name]} 件案件引用，无法删除")
+        if group == "company":
+            child_count = session.scalar(
+                select(func.count())
+                .select_from(DictOption)
+                .where(DictOption.group == "center", DictOption.parent_name == row.name)
+            ) or 0
+            if child_count:
+                raise SettingsError(
+                    f"公司「{row.name}」下还有 {child_count} 个二级公司，请先删除或转移"
+                )
         session.delete(row)
 
     session.commit()
@@ -393,6 +1087,27 @@ def upsert_dict_names(session: Session, group: str, names: list[str]) -> int:
     clean = {n.strip() for n in names if n and str(n).strip()}
     if not clean:
         return 0
+    if group == "center":
+        # 导入表格常把一级公司名误填进「所属中心」，这类值不应变成二级公司字典项
+        company_names = {
+            name.strip()
+            for name in session.scalars(
+                select(DictOption.name).where(DictOption.group == "company")
+            ).all()
+            if name
+        }
+        company_names.update(
+            name.strip()
+            for (name,) in session.execute(
+                select(IpAsset.company)
+                .distinct()
+                .where(IpAsset.company.isnot(None), IpAsset.company != "")
+            ).all()
+            if name
+        )
+        clean -= company_names
+        if not clean:
+            return 0
     existing = {
         row
         for row in session.scalars(

@@ -14,6 +14,7 @@ from app.api.v1 import (
     reviews,
     settings,
     team,
+    todos,
 )
 
 api_router = APIRouter()
@@ -24,6 +25,8 @@ api_router.include_router(assets.router)
 api_router.include_router(deadlines.router)
 api_router.include_router(team.router)
 api_router.include_router(reviews.router)
+api_router.include_router(todos.router)
+api_router.include_router(todos.tag_router)
 api_router.include_router(collaboration.router)
 api_router.include_router(ai.router)
 api_router.include_router(settings.router)

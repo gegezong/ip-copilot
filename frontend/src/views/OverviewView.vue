@@ -2,16 +2,26 @@
   <div class="page">
     <section class="page-head">
       <div>
+        <span class="page-eyebrow">工作台概览</span>
         <h1 class="page-title">让每一份创意，稳步向前。</h1>
         <p class="page-subtitle">全局资产一目了然，重要事项尽在掌握。</p>
       </div>
-      <router-link class="btn btn-primary" to="/assets/new">
+      <router-link
+        v-if="session.can('asset_create')"
+        class="btn btn-primary"
+        to="/assets/new"
+      >
         <AppIcon name="plus" :size="16" />
-        新建专利案件
+        新建案件
       </router-link>
     </section>
 
-    <div v-if="loading" class="state-panel loading-panel" role="status" aria-live="polite">
+    <div
+      v-if="loading"
+      class="state-panel loading-panel"
+      role="status"
+      aria-live="polite"
+    >
       <div class="loading-body">
         <span class="skeleton skeleton-title"></span>
         <span class="skeleton skeleton-line"></span>
@@ -21,396 +31,712 @@
     </div>
     <div v-else-if="error" class="state-panel" role="alert">
       <span>数据加载失败</span>
-      <button class="btn btn-ghost btn-small" type="button" :disabled="loading" @click="loadOverview">
+      <button
+        class="btn btn-ghost btn-small"
+        type="button"
+        :disabled="loading"
+        @click="loadOverview()"
+      >
         重试
       </button>
     </div>
     <div v-else-if="!overview" class="state-panel" role="status">暂无数据</div>
 
     <template v-else>
-    <section class="stat-grid">
-      <StatCard
-        v-for="(item, index) in overview?.metrics ?? []"
-        :key="item.label"
-        :label="item.label"
-        :value="item.value"
-        :hint="item.hint"
-        :icon="metricIcons[index] ?? 'overview'"
-      />
-    </section>
+      <section class="stat-grid">
+        <StatCard
+          v-for="(item, index) in overview?.metrics ?? []"
+          :key="item.label"
+          :label="item.label"
+          :value="item.value"
+          :hint="item.hint"
+          :icon="metricIcons[index] ?? 'overview'"
+        />
+      </section>
 
-    <section class="charts-row">
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">资产生命周期分布</h2>
-            <p class="card-subtitle">进行中、已授权、已驳回与已失效的占比。</p>
-          </div>
-          <span class="tag tag-beige">共 {{ overview?.total_assets ?? 0 }} 件</span>
-        </div>
-        <div ref="pieRef" class="chart chart-pie"></div>
-        <div class="legend">
-          <span v-for="item in overview?.status_distribution ?? []" :key="item.name" class="legend-item">
-            <i class="legend-dot" :style="{ background: statusColor(item.name) }"></i>
-            {{ item.name }}
-            <strong>{{ item.value }}</strong>
-          </span>
-        </div>
-      </div>
-
-      <div class="card type-card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">按知识产权类别</h2>
-            <p class="card-subtitle">各类别资产数量分布 · 占比以全部类别资产为基数</p>
-          </div>
-          <span class="tag tag-beige">共 {{ typeTotal }} 件</span>
-        </div>
-
-        <div v-if="typeEmptyText" class="type-empty" role="status">{{ typeEmptyText }}</div>
-
-        <template v-else>
-          <ul class="type-list">
-            <li v-for="row in visibleTypeRows" :key="row.name" class="type-row">
-              <span class="type-name">
-                <i class="type-dot" aria-hidden="true" :style="{ background: typeColor(row.name) }"></i>
-                <span class="type-name-text">{{ row.name }}</span>
-              </span>
-              <span class="type-track" :style="{ background: `${typeColor(row.name)}1f` }">
-                <i
-                  class="type-fill"
-                  :style="{
-                    width: `${typePercent(row.value)}%`,
-                    background: `linear-gradient(90deg, ${typeColor(row.name)}, ${typeColor(row.name)}cc)`,
-                  }"
-                ></i>
-              </span>
-              <span class="type-measure">
-                <span
-                  class="type-pct"
-                  :aria-label="`${row.name}占比 ${typePercentText(row.value)}`"
-                >{{ typePercentText(row.value) }}</span>
-                <span class="type-measure-sep" aria-hidden="true">·</span>
-                <span
-                  class="type-value"
-                  :title="`${row.value} 件`"
-                  :aria-label="`${row.value} 件`"
-                >{{ row.value }}</span>
-              </span>
-            </li>
-          </ul>
-        </template>
-
-        <div class="type-meta-row">
-          <div
-            v-if="typeInsight"
-            class="type-insight"
-            :style="{ borderLeftColor: typeInsight.color }"
-          >
-            {{ typeInsight.text }}
-          </div>
-          <router-link class="link type-meta-link" to="/assets">查看台账 →</router-link>
-        </div>
-      </div>
-
-      <div class="card rate-panel">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">专利授权率</h2>
-            <p class="card-subtitle">授权案件 ÷ 受理案件。</p>
-          </div>
-        </div>
-
-        <div class="rate-tabs">
-          <button
-            v-for="tab in rateTabs"
-            :key="tab.key"
-            class="rate-tab"
-            :class="{ active: rateMode === tab.key }"
-            type="button"
-            @click="rateMode = tab.key"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
-        <div class="ring-wrap">
-          <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
-            <circle class="ring-track" cx="60" cy="60" r="52" />
-            <circle
-              v-if="currentRate"
-              class="ring-progress"
-              cx="60"
-              cy="60"
-              r="52"
-              :stroke-dasharray="`${ringDash} ${ringCircumference}`"
-            />
-          </svg>
-          <span class="ring-inner">
-            <strong>{{ rateText(currentRate) }}</strong>
-            <em>{{ currentTabLabel }}</em>
-          </span>
-        </div>
-
-        <div class="rate-note">
-          <span><em>已授权</em><strong>{{ currentGranted }} 件</strong></span>
-          <span><em>{{ currentDenomLabel }}</em><strong>{{ currentDenom }} 件</strong></span>
-        </div>
-      </div>
-    </section>
-
-    <section class="card flow-card">
-      <div class="card-head">
-        <div>
-          <h2 class="card-title">案件流程</h2>
-          <p class="card-subtitle">从撰写到授权的生命周期流转与各阶段沉淀数量。</p>
-        </div>
-        <span class="tag tag-beige">共 {{ overview?.total_assets ?? 0 }} 件</span>
-      </div>
-
-      <div class="flow-chain">
-        <template v-for="(node, index) in overview?.case_flow ?? []" :key="node.stage">
-          <router-link
-            class="flow-node"
-            :class="`tone-${index}`"
-            :to="{ path: '/assets', query: { stage: node.stage } }"
-            :title="`查看「${node.stage}」的 ${node.count} 件案件`"
-          >
-            <div class="flow-node-head">
-              <i class="flow-dot"></i>
-              <span>0{{ index + 1 }} {{ node.stage }}</span>
+      <section class="charts-row">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">资产生命周期分布</h2>
+              <p class="card-subtitle">
+                进行中案件 = 内部处理 + 提交跟进 + 官方审查
+              </p>
             </div>
-            <div class="flow-count">{{ node.count }} <em>件</em></div>
-            <p class="flow-hint">{{ node.hint }}</p>
-          </router-link>
-          <span v-if="index < (overview?.case_flow.length ?? 0) - 1" class="flow-arrow">
-            <AppIcon name="arrow-right" :size="16" />
-          </span>
-        </template>
-      </div>
+            <div class="chart-head-actions">
+              <span class="tag tag-beige"
+                >共 {{ overview?.total_assets ?? 0 }} 件</span
+              >
+              <button
+                v-if="canEditChart"
+                class="icon-btn chart-settings"
+                type="button"
+                title="编辑生命周期分布图"
+                aria-label="编辑生命周期分布图"
+                @click="openChartSettings"
+              >
+                <AppIcon name="settings" :size="19" />
+              </button>
+            </div>
+          </div>
+          <div ref="pieRef" class="chart chart-pie"></div>
+          <div class="legend">
+            <span
+              v-for="item in overview?.status_distribution ?? []"
+              :key="item.name"
+              class="legend-item"
+            >
+              <i
+                class="legend-swatch"
+                :style="{ background: item.color || statusColor(item.name) }"
+              ></i>
+              {{ item.name }}
+              <strong>{{ item.value }}</strong>
+            </span>
+          </div>
+        </div>
 
-      <div class="flow-branch">
-        <span class="branch-arrow">↳</span>
-        <span class="branch-label">审核未通过后</span>
-        <router-link class="branch-chip reject" :to="{ path: '/assets', query: { stage: '已驳回' } }">
-          驳回 {{ overview?.rejected_count ?? 0 }} 件
-        </router-link>
-        <router-link class="branch-chip expire" :to="{ path: '/assets', query: { stage: '已失效' } }">
-          失效 {{ overview?.expired_count ?? 0 }} 件
-        </router-link>
-      </div>
-    </section>
+        <div class="card type-card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">按知识产权类别</h2>
+              <p class="card-subtitle">
+                各类别资产数量分布 · 占比以全部类别资产为基数
+              </p>
+            </div>
+            <span class="tag tag-beige">共 {{ typeTotal }} 件</span>
+          </div>
 
-    <section class="grid-2">
-      <div class="card">
+          <div v-if="typeEmptyText" class="type-empty" role="status">
+            {{ typeEmptyText }}
+          </div>
+
+          <template v-else>
+            <ul class="type-list">
+              <li
+                v-for="row in visibleTypeRows"
+                :key="row.name"
+                class="type-row"
+              >
+                <span class="type-name">
+                  <i
+                    class="type-dot"
+                    aria-hidden="true"
+                    :style="{ background: typeColor(row.name) }"
+                  ></i>
+                  <span class="type-name-text">{{ row.name }}</span>
+                </span>
+                <span
+                  class="type-track"
+                  :style="{ background: `${typeColor(row.name)}1f` }"
+                >
+                  <i
+                    class="type-fill"
+                    :style="{
+                      width: `${typePercent(row.value)}%`,
+                      background: `linear-gradient(90deg, ${typeColor(row.name)}, ${typeColor(row.name)}cc)`,
+                    }"
+                  ></i>
+                </span>
+                <span class="type-measure">
+                  <span
+                    class="type-pct"
+                    :aria-label="`${row.name}占比 ${typePercentText(row.value)}`"
+                    >{{ typePercentText(row.value) }}</span
+                  >
+                  <span class="type-measure-sep" aria-hidden="true">·</span>
+                  <span
+                    class="type-value"
+                    :title="`${row.value} 件`"
+                    :aria-label="`${row.value} 件`"
+                    >{{ row.value }}</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </template>
+
+          <div class="type-meta-row">
+            <div
+              v-if="typeInsight"
+              class="type-insight"
+              :style="{ borderLeftColor: typeInsight.color }"
+            >
+              {{ typeInsight.text }}
+            </div>
+            <router-link class="link type-meta-link" to="/assets"
+              >查看台账 →</router-link
+            >
+          </div>
+        </div>
+
+        <div class="card rate-panel">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">专利授权率</h2>
+              <p class="card-subtitle">授权案件 ÷ 受理案件</p>
+            </div>
+          </div>
+
+          <div class="rate-tabs">
+            <button
+              v-for="tab in rateTabs"
+              :key="tab.key"
+              class="rate-tab"
+              :class="{ active: rateMode === tab.key }"
+              type="button"
+              @click="rateMode = tab.key"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+
+          <div class="ring-wrap">
+            <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="ring-track" cx="60" cy="60" r="52" />
+              <circle
+                v-if="currentRate"
+                class="ring-progress"
+                cx="60"
+                cy="60"
+                r="52"
+                :stroke-dasharray="`${ringDash} ${ringCircumference}`"
+              />
+            </svg>
+            <span class="ring-inner">
+              <strong>{{ rateText(currentRate) }}</strong>
+              <em>{{ currentTabLabel }}</em>
+            </span>
+          </div>
+
+          <div class="rate-note">
+            <span
+              ><em>已授权</em><strong>{{ currentGranted }} 件</strong></span
+            >
+            <span
+              ><em>{{ currentDenomLabel }}</em
+              ><strong>{{ currentDenom }} 件</strong></span
+            >
+          </div>
+        </div>
+      </section>
+
+      <section class="card flow-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">优先待办</h2>
-            <p class="card-subtitle">按优先级与截止日期排序的待处理事项。</p>
+            <h2 class="card-title">案件流程</h2>
+            <p class="card-subtitle">
+              从撰写到授权的生命周期流转与各阶段沉淀数量。
+            </p>
           </div>
-          <span class="tag tag-beige">{{ overview?.priority_tasks.length ?? 0 }} 项</span>
+          <span class="tag tag-beige"
+            >共 {{ overview?.total_assets ?? 0 }} 件</span
+          >
         </div>
 
-        <div class="todo-table">
-          <div class="todo-head">
-            <span>事项</span>
-            <span>责任人</span>
-            <span>截止日期</span>
-            <span>状态</span>
-          </div>
-          <router-link
-            v-for="item in overview?.priority_tasks ?? []"
-            :key="item.id"
-            class="todo-row"
-            :to="item.asset_id ? `/assets/${item.asset_id}` : '/reviews'"
+        <div class="flow-chain">
+          <template
+            v-for="(node, index) in overview?.case_flow ?? []"
+            :key="node.stage"
           >
-            <span class="todo-title">
-              <i v-if="item.priority === '高'" class="priority-dot"></i>
-              {{ item.title }}
+            <el-tooltip
+              :content="node.hint"
+              placement="bottom"
+              effect="light"
+              popper-class="flow-hint-tip"
+              :show-after="120"
+            >
+              <router-link
+                class="flow-node"
+                :class="`tone-${index}`"
+                :to="{ path: '/assets', query: { stage: node.stage } }"
+              >
+                <div class="flow-node-head">
+                  <i class="flow-dot"></i>
+                  <span>0{{ index + 1 }} {{ node.stage }}</span>
+                </div>
+                <div class="flow-count">{{ node.count }} <em>件</em></div>
+                <p class="flow-hint">{{ node.hint }}</p>
+              </router-link>
+            </el-tooltip>
+            <span
+              v-if="index < (overview?.case_flow.length ?? 0) - 1"
+              class="flow-arrow"
+            >
+              <AppIcon name="arrow-right" :size="16" />
             </span>
-            <span class="todo-assignee">{{ item.assignee || "—" }}</span>
-            <span class="todo-due" :class="{ urgent: isUrgent(item.due_on) }">
-              {{ formatDate(item.due_on) }}
-            </span>
-            <span class="todo-status">{{ item.status }}</span>
+          </template>
+        </div>
+
+        <div class="flow-branch">
+          <span class="branch-arrow">↳</span>
+          <span class="branch-label">审核未通过后</span>
+          <router-link
+            class="branch-chip reject"
+            :to="{ path: '/assets', query: { stage: '已驳回' } }"
+          >
+            驳回 {{ overview?.rejected_count ?? 0 }} 件
           </router-link>
-          <div v-if="!overview?.priority_tasks.length" class="empty">暂无待办事项</div>
-        </div>
-
-        <router-link class="btn btn-ghost btn-small foot-btn" to="/reviews">
-          查看全部待办
-          <AppIcon name="arrow-right" :size="14" />
-        </router-link>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">{{ upcomingMonth }}月即将到期</h2>
-            <p class="card-subtitle">提前掌握每一个关键节点。</p>
-          </div>
-          <span class="tag tag-beige">{{ upcomingShown.length }} 项</span>
-        </div>
-
-        <div class="deadline-list">
           <router-link
-            v-for="item in upcomingShown"
-            :key="item.id"
-            class="deadline-row"
-            :to="`/assets/${item.asset_id}`"
+            class="branch-chip expire"
+            :to="{ path: '/assets', query: { stage: '已失效' } }"
           >
-            <span class="date-badge" :class="{ urgent: (item.days_left ?? 99) <= 7 }">
-              <strong>{{ dayNumber(item.due_on) }}</strong>
-              <small>{{ weekday(item.due_on) }}</small>
-            </span>
-            <div class="deadline-main">
-              <div class="deadline-title">{{ item.title }}</div>
-              <div class="deadline-meta">{{ item.asset_name }}</div>
-              <div class="deadline-label" :class="{ urgent: (item.days_left ?? 99) <= 7 }">
+            失效 {{ overview?.expired_count ?? 0 }} 件
+          </router-link>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">优先待办</h2>
+              <p class="card-subtitle">按优先级与截止日期排序的待处理事项。</p>
+            </div>
+            <span class="tag tag-beige"
+              >{{ overview?.priority_tasks.length ?? 0 }} 项</span
+            >
+          </div>
+
+          <div class="todo-table">
+            <div class="todo-head">
+              <span>事项</span>
+              <span>责任人</span>
+              <span>截止日期</span>
+              <span>流程阶段</span>
+              <span></span>
+            </div>
+            <div
+              v-for="item in overview?.priority_tasks ?? []"
+              :key="item.id"
+              class="todo-row"
+            >
+              <span class="todo-title">
+                <i v-if="item.priority === '高'" class="priority-dot"></i>
+                {{ item.title }}
+              </span>
+              <span
+                class="todo-assignee"
+                :class="{ 'empty-dash': !item.assignee }"
+                >{{ item.assignee || "–" }}</span
+              >
+              <span
+                class="todo-due"
+                :class="{
+                  urgent: isUrgent(item.due_on),
+                  'empty-dash': !item.due_on,
+                }"
+              >
+                {{ formatDate(item.due_on) }}
+              </span>
+              <span
+                class="todo-status"
+                :class="{ 'empty-dash': !item.asset_stage }"
+              >
+                <StatusTag v-if="item.asset_stage" :status="item.asset_stage" />
+                <span v-else>–</span>
+              </span>
+              <router-link
+                class="btn btn-ghost btn-small todo-action"
+                :to="item.asset_id ? `/assets/${item.asset_id}` : '/todos'"
+              >
+                去处理
+              </router-link>
+            </div>
+            <div v-if="!overview?.priority_tasks.length" class="empty">
+              暂无待办事项
+            </div>
+          </div>
+
+          <router-link class="btn btn-ghost btn-small foot-btn" to="/todos">
+            查看全部待办
+            <AppIcon name="arrow-right" :size="14" />
+          </router-link>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">{{ upcomingMonth }}月即将到期</h2>
+              <p class="card-subtitle">提前掌握每一个关键节点。</p>
+            </div>
+            <span class="tag tag-beige">{{ upcomingShown.length }} 项</span>
+          </div>
+
+          <div class="deadline-list">
+            <router-link
+              v-for="item in upcomingShown"
+              :key="item.id"
+              class="deadline-row"
+              :to="`/assets/${item.asset_id}`"
+            >
+              <span
+                class="date-badge"
+                :class="{ urgent: (item.days_left ?? 99) <= 7 }"
+              >
+                <strong>{{ dayNumber(item.due_on) }}</strong>
+                <small>{{ weekday(item.due_on) }}</small>
+              </span>
+              <div class="deadline-main">
+                <div class="deadline-title">{{ item.title }}</div>
+                <div class="deadline-meta">{{ item.asset_name }}</div>
+              </div>
+              <div
+                class="deadline-label"
+                :class="{ urgent: (item.days_left ?? 99) <= 7 }"
+              >
                 {{ item.due_label }}
               </div>
-            </div>
+            </router-link>
+            <div v-if="!upcomingShown.length" class="empty">暂无临近期限</div>
+          </div>
+
+          <router-link class="btn btn-ghost btn-small foot-btn" to="/deadlines">
+            查看期限日历
+            <AppIcon name="arrow-right" :size="14" />
           </router-link>
-          <div v-if="!upcomingShown.length" class="empty">暂无临近期限</div>
         </div>
+      </section>
 
-        <router-link class="link foot-link" to="/deadlines">
-          查看期限日历
-          <AppIcon name="arrow-right" :size="14" />
-        </router-link>
-      </div>
-    </section>
-
-    <section class="grid-2">
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">最近动态</h2>
-            <p class="card-subtitle">团队最近的操作与进展，按时间倒序。</p>
-          </div>
-          <span class="tag tag-beige">{{ overview?.recent_activities.length ?? 0 }} 条</span>
-        </div>
-
-        <ol v-if="timelineGroups.length" class="timeline">
-          <template v-for="group in timelineGroups" :key="group.key">
-            <li class="tl-day" role="presentation">{{ group.label }}</li>
-            <li v-for="item in group.items" :key="item.id" class="tl-item">
-              <span class="tl-rail">
-                <i class="tl-dot" :style="{ background: sourceColor(item.source) }"></i>
-              </span>
-              <div class="tl-content">
-                <div class="tl-head">
-                  <span class="tl-chip" :class="item.source === '案件' ? 'case' : 'system'">
-                    {{ item.source }}
-                  </span>
-                  <span class="tl-title" :title="item.title">{{ item.title }}</span>
-                </div>
-                <div class="tl-meta">
-                  <span class="tl-meta-source">{{ item.source }} ·</span>
-                  <span class="tl-meta-name" :title="item.metaName">{{ item.metaName }}</span>
-                </div>
-                <time
-                  class="tl-time"
-                  :datetime="item.datetime"
-                  :title="item.fullTime"
-                >{{ item.timeText }}</time>
-                <p v-if="item.detail" class="tl-detail">{{ item.detail }}</p>
-              </div>
-            </li>
-          </template>
-        </ol>
-        <div v-else class="empty" role="status">暂无动态</div>
-
-        <div class="tl-foot">此处展示最近 5 条</div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">年费缴纳提醒</h2>
-            <p class="card-subtitle">已逾期与 {{ feeWarningDays }} 天内到期的年费缴纳事项。</p>
-          </div>
-          <span class="tag tag-beige">{{ overview?.annual_fees.length ?? 0 }} 项</span>
-        </div>
-
-        <div class="fee-list">
-          <router-link
-            v-for="item in overview?.annual_fees ?? []"
-            :key="item.id"
-            class="fee-item"
-            :class="`fee-${item.tone}`"
-            :to="`/assets/${item.asset_id}`"
-          >
-            <div class="fee-main">
-              <div class="fee-title">{{ item.asset_name || item.title }}</div>
-              <div class="fee-meta">
-                缴费截止 {{ formatDate(item.due_on) }}
-                <span
-                  v-if="item.days_left !== null && item.tone !== 'done'"
-                  class="fee-days"
-                  :class="item.tone"
-                >
-                  {{ item.days_left < 0 ? `逾期 ${Math.abs(item.days_left)} 天` : `剩 ${item.days_left} 天` }}
-                </span>
-              </div>
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">最近动态</h2>
+              <p class="card-subtitle">团队最近的操作与进展，按时间倒序。</p>
             </div>
-            <span class="fee-badge" :class="item.tone">{{ item.state }}</span>
-          </router-link>
-          <div v-if="!overview?.annual_fees.length" class="empty">暂无年费提醒</div>
-        </div>
-      </div>
-    </section>
-
-    <div class="links-divider" aria-hidden="true"></div>
-
-    <section class="card links-card">
-      <div class="card-head">
-        <div>
-          <h2 class="card-title">常用工具与网站</h2>
-          <p class="card-subtitle">按用途整理的专利工作常用站点，点击卡片即可在新标签页打开。</p>
-        </div>
-        <span class="links-total">{{ usefulLinkCount }} 个站点</span>
-      </div>
-      <div class="link-groups">
-        <div v-for="group in usefulLinkGroups" :key="group.key" class="link-group" :class="group.tone">
-          <div class="link-group-head">
-            <span class="group-icon" :class="group.tone">
-              <AppIcon :name="group.icon" :size="15" />
-            </span>
-            <div class="group-heading">
-              <h3>{{ group.title }}</h3>
-              <p>{{ group.subtitle }}</p>
-            </div>
-            <span class="group-count">{{ group.links.length }}</span>
-          </div>
-          <div class="link-grid">
-            <a
-              v-for="link in group.links"
-              :key="link.url"
-              class="link-item"
-              :href="link.url"
-              target="_blank"
-              rel="noopener noreferrer"
-              :data-desc="link.desc"
-              :aria-label="`${link.name}：${link.desc}`"
+            <span class="tag tag-beige"
+              >共 {{ overview?.activity_total ?? 0 }} 条</span
             >
-              <span class="link-item-head">
-                <strong>{{ link.name }}</strong>
-                <AppIcon class="link-arrow" name="arrow-up-right" :size="13" />
-              </span>
-              <span class="link-host">{{ linkHost(link.url) }}</span>
-            </a>
+          </div>
+
+          <ol v-if="timelineGroups.length" class="timeline">
+            <template v-for="group in timelineGroups" :key="group.key">
+              <li class="tl-day" role="presentation">{{ group.label }}</li>
+              <li v-for="item in group.items" :key="item.id" class="tl-item">
+                <span class="tl-rail">
+                  <i
+                    class="tl-dot"
+                    :style="{ background: sourceColor(item.source) }"
+                  ></i>
+                </span>
+                <component
+                  :is="item.assetId ? RouterLink : 'div'"
+                  class="tl-content"
+                  :class="{ 'tl-link': !!item.assetId }"
+                  :to="item.assetId ? `/assets/${item.assetId}` : undefined"
+                >
+                  <div class="tl-head">
+                    <span
+                      class="tl-chip"
+                      :class="item.source === '案件' ? 'case' : 'system'"
+                    >
+                      {{ item.source }}
+                    </span>
+                    <span class="tl-title" :title="item.title">{{
+                      item.title
+                    }}</span>
+                  </div>
+                  <div class="tl-meta">
+                    <span class="tl-meta-source">{{ item.source }} ·</span>
+                    <span class="tl-meta-name" :title="item.metaName">{{
+                      item.metaName
+                    }}</span>
+                  </div>
+                  <time
+                    class="tl-time"
+                    :datetime="item.datetime"
+                    :title="item.fullTime"
+                    >{{ item.timeText }}</time
+                  >
+                  <p v-if="item.detail" class="tl-detail">{{ item.detail }}</p>
+                </component>
+              </li>
+            </template>
+          </ol>
+          <div v-else class="empty" role="status">暂无动态</div>
+
+          <div class="tl-foot">
+            <span>此处展示最近 {{ shownActivityCount }} 条</span>
+            <router-link class="link tl-more" to="/activities">
+              查看全部
+              <AppIcon name="arrow-right" :size="14" />
+            </router-link>
           </div>
         </div>
-      </div>
-      <p class="links-note">网址以各平台官方域名为准；第三方平台的账号与权限请自行申请。</p>
-    </section>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">年费缴纳提醒</h2>
+              <p class="card-subtitle">
+                已逾期与 {{ feeWarningDays }} 天内到期的年费缴纳事项。
+              </p>
+            </div>
+            <span class="tag tag-beige"
+              >{{ overview?.annual_fees.length ?? 0 }} 项</span
+            >
+          </div>
+
+          <div class="fee-list">
+            <router-link
+              v-for="item in overview?.annual_fees ?? []"
+              :key="item.id"
+              class="fee-item"
+              :class="`fee-${item.tone}`"
+              :to="`/assets/${item.asset_id}`"
+            >
+              <div class="fee-main">
+                <div class="fee-title">{{ item.asset_name || item.title }}</div>
+                <div class="fee-meta">
+                  缴费截止 {{ formatDate(item.due_on) }}
+                  <span
+                    v-if="item.days_left !== null && item.tone !== 'done'"
+                    class="fee-days"
+                    :class="item.tone"
+                  >
+                    {{
+                      item.days_left < 0
+                        ? `逾期 ${Math.abs(item.days_left)} 天`
+                        : `剩 ${item.days_left} 天`
+                    }}
+                  </span>
+                </div>
+              </div>
+              <span class="fee-badge" :class="item.tone">{{ item.state }}</span>
+            </router-link>
+            <div v-if="!overview?.annual_fees.length" class="empty">
+              暂无年费提醒
+            </div>
+          </div>
+
+          <div class="tl-foot fee-foot">
+            <span>此处展示 {{ overview?.annual_fees.length ?? 0 }} 项</span>
+            <router-link
+              class="link tl-more"
+              :to="{
+                path: '/deadlines',
+                query: { view: 'list', kind: '年费缴纳' },
+              }"
+            >
+              查看全部
+              <AppIcon name="arrow-right" :size="14" />
+            </router-link>
+          </div>
+        </div>
+      </section>
+
+      <div class="links-divider" aria-hidden="true"></div>
+
+      <section class="card links-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">常用工具与网站</h2>
+            <p class="card-subtitle">
+              按用途整理的专利工作常用站点，点击卡片即可在新标签页打开。
+            </p>
+          </div>
+          <span class="links-total">{{ usefulLinkCount }} 个站点</span>
+        </div>
+        <div class="link-groups">
+          <div
+            v-for="group in usefulLinkGroups"
+            :key="group.key"
+            class="link-group"
+            :class="group.tone"
+            :style="{ background: toneSoft(group.tone) }"
+          >
+            <div class="link-group-head">
+              <span
+                class="group-icon"
+                :class="group.tone"
+                :style="{
+                  color: toneInk(group.tone),
+                  background: 'var(--surface)',
+                }"
+              >
+                <AppIcon :name="group.icon" :size="15" />
+              </span>
+              <div class="group-heading">
+                <h3>{{ group.title }}</h3>
+                <p>{{ group.subtitle }}</p>
+              </div>
+              <span class="group-count">{{ group.links.length }}</span>
+            </div>
+            <div class="link-grid">
+              <a
+                v-for="link in group.links"
+                :key="link.url"
+                class="link-item"
+                :href="link.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                :data-desc="link.desc"
+                :aria-label="`${link.name}：${link.desc}`"
+              >
+                <span class="link-item-head">
+                  <strong>{{ link.name }}</strong>
+                  <AppIcon
+                    class="link-arrow"
+                    name="arrow-up-right"
+                    :size="13"
+                  />
+                </span>
+                <span class="link-host">{{ linkHost(link.url) }}</span>
+              </a>
+            </div>
+          </div>
+        </div>
+        <p class="links-note">
+          网址以各平台官方域名为准；第三方平台的账号与权限请自行申请。
+        </p>
+      </section>
     </template>
+
+    <!-- 生命周期分布图设置（仅管理员可见入口） -->
+    <el-dialog
+      v-model="chartDialogVisible"
+      title="编辑生命周期分布图"
+      width="620px"
+      :close-on-click-modal="false"
+      append-to-body
+      class="lifecycle-dialog"
+    >
+      <div v-if="chartLoading" class="lc-loading">正在读取当前配置…</div>
+      <div v-else class="lc-editor">
+        <p class="lc-tip">
+          修改各分组的名称、颜色与包含的阶段；取消勾选「显示」可从图中隐藏该版块。
+        </p>
+
+        <section class="lc-section">
+          <header class="lc-section-head">
+            <h3>进行中分组</h3>
+            <span>阶段可改归属，上下箭头调整顺序</span>
+          </header>
+          <div
+            v-for="(group, index) in chartDraft.groups"
+            :key="group.key || index"
+            class="lc-group"
+            :class="{ 'is-hidden': !group.visible }"
+          >
+            <div class="lc-row">
+              <label
+                class="lc-color"
+                :style="{ background: group.color }"
+                :title="`修改「${group.name || '分组'}」颜色`"
+              >
+                <input
+                  v-model="group.color"
+                  type="color"
+                  :aria-label="`${group.name || '分组'}颜色`"
+                />
+              </label>
+              <input
+                v-model="group.name"
+                class="lc-name"
+                type="text"
+                maxlength="16"
+                placeholder="分组名称"
+                :aria-label="`第 ${index + 1} 个分组名称`"
+              />
+              <span class="lc-count">{{ group.stages.length }} 个阶段</span>
+              <div class="lc-order">
+                <button
+                  class="lc-icon-btn"
+                  type="button"
+                  title="上移"
+                  :disabled="index === 0"
+                  @click="moveGroup(index, -1)"
+                >
+                  <AppIcon name="chevron-down" :size="14" class="flip" />
+                </button>
+                <button
+                  class="lc-icon-btn"
+                  type="button"
+                  title="下移"
+                  :disabled="index === chartDraft.groups.length - 1"
+                  @click="moveGroup(index, 1)"
+                >
+                  <AppIcon name="chevron-down" :size="14" />
+                </button>
+              </div>
+              <label class="lc-switch">
+                <input v-model="group.visible" type="checkbox" />
+                <span>{{ group.visible ? "显示" : "已隐藏" }}</span>
+              </label>
+            </div>
+            <div class="lc-stages">
+              <button
+                v-for="stage in chartStageOptions"
+                :key="stage"
+                class="lc-stage"
+                :class="{ 'is-on': group.stages.includes(stage) }"
+                type="button"
+                :aria-pressed="group.stages.includes(stage)"
+                @click="toggleStage(group, stage)"
+              >
+                {{ stage }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="lc-section">
+          <header class="lc-section-head">
+            <h3>归档终态</h3>
+            <span>名称与阶段固定，可改颜色或隐藏</span>
+          </header>
+          <div
+            v-for="item in chartDraft.closed"
+            :key="item.key"
+            class="lc-closed"
+            :class="{ 'is-hidden': !item.visible }"
+          >
+            <label
+              class="lc-color"
+              :style="{ background: item.color }"
+              :title="`修改「${item.name}」颜色`"
+            >
+              <input
+                v-model="item.color"
+                type="color"
+                :aria-label="`${item.name}颜色`"
+              />
+            </label>
+            <span class="lc-closed-name">{{ item.name }}</span>
+            <label class="lc-switch">
+              <input v-model="item.visible" type="checkbox" />
+              <span>{{ item.visible ? "显示" : "已隐藏" }}</span>
+            </label>
+          </div>
+        </section>
+      </div>
+      <template #footer>
+        <div class="lc-footer">
+          <button class="btn" type="button" @click="resetChartDraft">
+            恢复默认
+          </button>
+          <span class="lc-footer-gap"></span>
+          <button class="btn" type="button" @click="chartDialogVisible = false">
+            取消
+          </button>
+          <button
+            class="btn btn-primary"
+            type="button"
+            :disabled="chartSaving || chartLoading"
+            @click="saveChartSettings"
+          >
+            {{ chartSaving ? "保存中…" : "保存" }}
+          </button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { RouterLink } from "vue-router";
 import * as echarts from "echarts/core";
 import { BarChart, PieChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
@@ -418,15 +744,34 @@ import { CanvasRenderer } from "echarts/renderers";
 import type { ECharts } from "echarts/core";
 import AppIcon from "@/components/AppIcon.vue";
 import StatCard from "@/components/StatCard.vue";
+import StatusTag from "@/components/StatusTag.vue";
+import { ElMessage } from "element-plus";
 import { api } from "@/api/client";
-import { usefulLinkGroups } from "@/data/usefulLinks";
+import { useSessionStore } from "@/stores/session";
 import { useSettingsStore } from "@/stores/settings";
 import type { Overview } from "@/types/ip";
-import { dayNumber, formatDate, isUrgent, parseServerDateTime, weekday } from "@/utils/format";
+import type { LifecycleChartConfig, LifecycleGroup } from "@/types/system";
+import {
+  dayNumber,
+  formatDate,
+  isUrgent,
+  parseServerDateTime,
+  weekday,
+} from "@/utils/format";
+import { toneInk, toneSoft } from "@/utils/linkTone";
 
-echarts.use([PieChart, BarChart, TooltipComponent, GridComponent, CanvasRenderer]);
+echarts.use([
+  PieChart,
+  BarChart,
+  TooltipComponent,
+  GridComponent,
+  CanvasRenderer,
+]);
 
 const settingsStore = useSettingsStore();
+const session = useSessionStore();
+// 仅管理员可编辑分布图配置（与系统设置其它入口一致）
+const canEditChart = computed(() => session.isAdmin);
 
 const overview = ref<Overview | null>(null);
 const loading = ref(true);
@@ -434,16 +779,21 @@ const error = ref(false);
 const metricIcons = ["cases", "check", "overview", "calendar"];
 const pieRef = ref<HTMLDivElement | null>(null);
 
-const upcomingShown = computed(() => (overview.value?.upcoming_deadlines ?? []).slice(0, 4));
+const upcomingShown = computed(() =>
+  (overview.value?.upcoming_deadlines ?? []).slice(0, 4),
+);
 const upcomingMonth = computed(() => new Date().getMonth() + 1);
 
-const usefulLinkCount = usefulLinkGroups.reduce((sum, group) => sum + group.links.length, 0);
+const usefulLinkGroups = computed(() => settingsStore.usefulLinkGroups);
+const usefulLinkCount = computed(() =>
+  usefulLinkGroups.value.reduce((sum, group) => sum + group.links.length, 0),
+);
 function linkHost(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 }
 
 function rateText(value: number | null): string {
-  return value === null || value === undefined ? "—" : `${value}%`;
+  return value === null || value === undefined ? "–" : `${value}%`;
 }
 
 type RateMode = "overall" | "year" | "month";
@@ -451,8 +801,14 @@ const rateMode = ref<RateMode>("overall");
 
 const rateTabs = computed(() => [
   { key: "overall" as RateMode, label: "整体" },
-  { key: "year" as RateMode, label: overview.value?.grant_rates.year_label ?? "本年度" },
-  { key: "month" as RateMode, label: overview.value?.grant_rates.month_label ?? "本月" },
+  {
+    key: "year" as RateMode,
+    label: overview.value?.grant_rates.year_label ?? "本年度",
+  },
+  {
+    key: "month" as RateMode,
+    label: overview.value?.grant_rates.month_label ?? "本月",
+  },
 ]);
 
 const currentRate = computed(() => {
@@ -492,12 +848,19 @@ const currentTabLabel = computed(
 const ringCircumference = 2 * Math.PI * 52;
 
 const ringDash = computed(
-  () => (Math.min(Math.max(currentRate.value ?? 0, 0), 100) / 100) * ringCircumference,
+  () =>
+    (Math.min(Math.max(currentRate.value ?? 0, 0), 100) / 100) *
+    ringCircumference,
 );
 
 let pieChart: ECharts | null = null;
 
 const STATUS_COLORS: Record<string, string> = {
+  // 进行中按「球在谁手里」细分为三段：橙黄→深绿→蓝
+  内部处理: "#c9a45c",
+  提交跟进: "#2e5b45",
+  官方审查: "#6f96a8",
+  其他进行中: "#9fb39a",
   进行中: "#2e5b45",
   已授权: "#6f9c7c",
   已驳回: "#b4544a",
@@ -522,7 +885,9 @@ function typeColor(name: string): string {
   return settingsStore.typeColors[name] ?? TYPE_COLORS[name] ?? "#2e5b45";
 }
 
-const feeWarningDays = computed(() => settingsStore.annualFee?.warning_days ?? 30);
+const feeWarningDays = computed(
+  () => settingsStore.annualFee?.warning_days ?? 30,
+);
 
 function renderPie() {
   if (!pieRef.value || !overview.value) return;
@@ -530,10 +895,27 @@ function renderPie() {
   const data = overview.value.status_distribution.map((item) => ({
     name: item.name,
     value: item.value,
-    itemStyle: { color: statusColor(item.name) },
+    hint: item.hint ?? "",
+    itemStyle: { color: item.color || statusColor(item.name) },
   }));
   pieChart.setOption({
-    tooltip: { trigger: "item", formatter: "{b}：{c} 件（{d}%）" },
+    tooltip: {
+      trigger: "item",
+      confine: true,
+      extraCssText: "max-width: 340px; white-space: normal; line-height: 1.5;",
+      formatter: (p: {
+        name: string;
+        value: number;
+        percent: number;
+        data?: { hint?: string };
+      }) => {
+        const hint = p.data?.hint;
+        const head = `${p.name}：${p.value} 件（${p.percent}%）`;
+        return hint
+          ? `${head}<br/><span style="opacity:.75;white-space:normal">${hint}</span>`
+          : head;
+      },
+    },
     series: [
       {
         type: "pie",
@@ -554,7 +936,10 @@ function renderPie() {
 }
 
 const typeTotal = computed(() =>
-  (overview.value?.ip_type_distribution ?? []).reduce((sum, row) => sum + row.value, 0),
+  (overview.value?.ip_type_distribution ?? []).reduce(
+    (sum, row) => sum + row.value,
+    0,
+  ),
 );
 
 // 分母保留原始数组（含被隐藏的类别），只对展示行做视图层过滤。
@@ -565,7 +950,8 @@ const visibleTypeRows = computed(() =>
 
 const typeEmptyText = computed(() => {
   const rows = allTypeRows.value;
-  if (!rows.length || rows.every((row) => row.value === 0)) return "暂无资产类别数据";
+  if (!rows.length || rows.every((row) => row.value === 0))
+    return "暂无资产类别数据";
   if (!visibleTypeRows.value.length) return "暂无可展示的类别明细";
   return "";
 });
@@ -593,7 +979,10 @@ const typeInsight = computed(() => {
       color: typeColor(leader.name),
     };
   }
-  const names = champions.slice(0, 2).map((row) => row.name).join("、");
+  const names = champions
+    .slice(0, 2)
+    .map((row) => row.name)
+    .join("、");
   const more = champions.length > 2 ? ` 等 ${champions.length} 类` : "";
   return {
     text: `${names}${more} 并列最高 · 各 ${percent}%（${max} 件）`,
@@ -607,6 +996,7 @@ type ActivitySource = "案件" | "系统";
 interface TimelineItem {
   id: number;
   source: ActivitySource;
+  assetId: number | null;
   title: string;
   metaName: string;
   detail: string;
@@ -637,7 +1027,7 @@ function fullDateTime(value: string): string {
 
 function clockTime(value: string): string {
   const date = parseActivityDate(value);
-  if (!date) return "—";
+  if (!date) return "–";
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
@@ -646,7 +1036,8 @@ function dayLabel(value: string): string {
 }
 
 function sourceOf(item: Activity): ActivitySource {
-  return item.asset_name ? "案件" : "系统";
+  if (item.source) return item.source;
+  return item.asset_id ? "案件" : "系统";
 }
 
 function sourceColor(source: ActivitySource): string {
@@ -678,6 +1069,7 @@ const timelineGroups = computed<TimelineGroup[]>(() => {
     group.items.push({
       id: item.id,
       source,
+      assetId: item.asset_id ?? null,
       title: item.title || "未命名动态",
       metaName: source === "案件" ? item.asset_name : "全局",
       detail: cleanDetail(item),
@@ -689,13 +1081,173 @@ const timelineGroups = computed<TimelineGroup[]>(() => {
   return groups;
 });
 
+const shownActivityCount = computed(() =>
+  timelineGroups.value.reduce((sum, group) => sum + group.items.length, 0),
+);
+
 function handleResize() {
   pieChart?.resize();
 }
 
-async function loadOverview() {
-  loading.value = true;
-  error.value = false;
+// ---- 生命周期分布图设置（右上角齿轮 → 编辑分组口径 / 名称 / 颜色 / 显示开关） ----
+const CLOSED_STAGE_NAMES = ["已授权", "已驳回", "已失效"];
+const FALLBACK_STAGE_POOL = [
+  "草稿",
+  "撰写中",
+  "审核中",
+  "待提交",
+  "提交跟进",
+  "已受理",
+  "待答复",
+];
+// 与后端默认配置保持一致，供「恢复默认」使用
+const DEFAULT_LIFECYCLE_CHART: LifecycleChartConfig = {
+  groups: [
+    {
+      key: "internal",
+      name: "内部处理",
+      color: "#c9a45c",
+      stages: ["草稿", "撰写中", "审核中", "待提交", "待答复"],
+      visible: true,
+    },
+    {
+      key: "follow",
+      name: "提交跟进",
+      color: "#2e5b45",
+      stages: ["提交跟进"],
+      visible: true,
+    },
+    {
+      key: "official",
+      name: "官方审查",
+      color: "#6f96a8",
+      stages: ["已受理"],
+      visible: true,
+    },
+  ],
+  closed: [
+    { key: "granted", name: "已授权", color: "#6f9c7c", visible: true },
+    { key: "rejected", name: "已驳回", color: "#b4544a", visible: true },
+    { key: "expired", name: "已失效", color: "#c9cdc4", visible: true },
+  ],
+};
+
+const chartDialogVisible = ref(false);
+const chartLoading = ref(false);
+const chartSaving = ref(false);
+const chartDraft = ref<LifecycleChartConfig>({ groups: [], closed: [] });
+
+function cloneChartConfig(config: LifecycleChartConfig): LifecycleChartConfig {
+  return {
+    groups: config.groups.map((group) => ({
+      ...group,
+      stages: [...group.stages],
+    })),
+    closed: config.closed.map((item) => ({ ...item })),
+  };
+}
+
+const chartStagePool = computed(() => {
+  const stages = (settingsStore.settings?.dicts.stage ?? [])
+    .filter((item) => item.enabled)
+    .map((item) => item.name)
+    .filter((name) => !CLOSED_STAGE_NAMES.includes(name));
+  return stages.length ? stages : FALLBACK_STAGE_POOL;
+});
+
+// 可勾选的阶段：字典里的进行中阶段 + 草稿里已有的（避免停用阶段无法取消）
+const chartStageOptions = computed(() => {
+  const names = [...chartStagePool.value];
+  for (const group of chartDraft.value.groups) {
+    for (const stage of group.stages) {
+      if (!names.includes(stage)) names.push(stage);
+    }
+  }
+  return names;
+});
+
+async function openChartSettings() {
+  chartDialogVisible.value = true;
+  chartLoading.value = true;
+  try {
+    chartDraft.value = cloneChartConfig(await api.lifecycleChart());
+  } catch (exc) {
+    chartDialogVisible.value = false;
+    ElMessage.error(exc instanceof Error ? exc.message : "读取分布图配置失败");
+  } finally {
+    chartLoading.value = false;
+  }
+}
+
+function resetChartDraft() {
+  chartDraft.value = cloneChartConfig(DEFAULT_LIFECYCLE_CHART);
+}
+
+function moveGroup(index: number, delta: number) {
+  const target = index + delta;
+  const groups = chartDraft.value.groups;
+  if (target < 0 || target >= groups.length) return;
+  [groups[index], groups[target]] = [groups[target], groups[index]];
+}
+
+function toggleStage(group: LifecycleGroup, stage: string) {
+  const existing = group.stages.indexOf(stage);
+  if (existing >= 0) {
+    group.stages.splice(existing, 1);
+    return;
+  }
+  // 同一阶段只能归入一个分组：先从其它分组移除，再归到当前分组
+  for (const other of chartDraft.value.groups) {
+    const index = other.stages.indexOf(stage);
+    if (index >= 0) other.stages.splice(index, 1);
+  }
+  group.stages.push(stage);
+  const order = chartStageOptions.value;
+  group.stages.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+
+async function saveChartSettings() {
+  const groups = chartDraft.value.groups;
+  if (groups.some((group) => !group.name.trim())) {
+    ElMessage.warning("分组名称不能为空");
+    return;
+  }
+  const names = groups.map((group) => group.name.trim());
+  if (new Set(names).size !== names.length) {
+    ElMessage.warning("分组名称不能重复");
+    return;
+  }
+  const anyVisible =
+    groups.some((group) => group.visible) ||
+    chartDraft.value.closed.some((item) => item.visible);
+  if (!anyVisible) {
+    ElMessage.warning("至少需要保留一个显示的版块");
+    return;
+  }
+  chartSaving.value = true;
+  try {
+    const payload = cloneChartConfig(chartDraft.value);
+    payload.groups = payload.groups.map((group) => ({
+      ...group,
+      name: group.name.trim(),
+    }));
+    const saved = await api.updateLifecycleChart(payload);
+    chartDraft.value = cloneChartConfig(saved);
+    chartDialogVisible.value = false;
+    ElMessage.success("生命周期分布图已更新");
+    await loadOverview(true);
+  } catch (exc) {
+    ElMessage.error(exc instanceof Error ? exc.message : "保存失败");
+  } finally {
+    chartSaving.value = false;
+  }
+}
+
+async function loadOverview(silent = false) {
+  if (!silent) {
+    loading.value = true;
+    error.value = false;
+  }
   try {
     overview.value = await api.overview();
     // 必须先解除 loading，饼图容器（v-else 分支）才会挂载，否则 pieRef 为空导致饼图不渲染。
@@ -703,6 +1255,10 @@ async function loadOverview() {
     await nextTick();
     renderPie();
   } catch {
+    if (silent) {
+      ElMessage.error("刷新概览数据失败，请稍后重试");
+      return;
+    }
     overview.value = null;
     error.value = true;
     pieChart?.dispose();
@@ -726,16 +1282,25 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.page-eyebrow {
+  display: inline-block;
+  margin-bottom: 8px;
+  color: var(--primary);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px;
+  gap: var(--space-5);
 }
 
 .charts-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 300px;
-  gap: 18px;
+  gap: var(--space-5);
 }
 
 /* 授权率面板 */
@@ -761,7 +1326,10 @@ onBeforeUnmount(() => {
   color: var(--muted-strong);
   font-size: var(--fs-xs);
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
 .rate-tab:hover {
@@ -1043,9 +1611,9 @@ onBeforeUnmount(() => {
   flex: 1 1 221px;
   min-width: 221px;
   padding: 9px 12px;
-  border-left: 3px solid var(--primary);
-  border-radius: 10px;
-  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
   color: var(--ink-2);
   font-size: var(--fs-xs);
   font-weight: 500;
@@ -1081,19 +1649,22 @@ onBeforeUnmount(() => {
 }
 
 .legend {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 20px;
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  width: fit-content;
+  margin: 0 auto;
+  gap: 10px 28px;
   padding-top: 4px;
 }
 
 .legend-item {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   color: var(--ink-2);
   font-size: var(--fs-xs);
+  white-space: nowrap;
 }
 
 .legend-item strong {
@@ -1101,22 +1672,29 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.legend-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
+.legend-swatch {
+  width: 18px;
+  height: 12px;
+  border-radius: 3px;
+  flex: none;
 }
 
 /* 优先待办表格 */
+.grid-2 > .card {
+  display: flex;
+  flex-direction: column;
+}
+
 .todo-table {
   display: flex;
   flex-direction: column;
+  margin-bottom: 14px;
 }
 
 .todo-head,
 .todo-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px 96px 70px;
+  grid-template-columns: minmax(0, 1fr) 68px 92px 84px 68px;
   align-items: center;
   gap: 12px;
 }
@@ -1132,7 +1710,7 @@ onBeforeUnmount(() => {
 .todo-row {
   padding: 12px 10px;
   border-bottom: 1px solid var(--line);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   transition: background 0.14s ease;
 }
 
@@ -1160,11 +1738,28 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #b4544a;
+  background: var(--red-ink);
 }
 
 .todo-assignee {
   color: var(--ink-2);
+}
+
+.todo-assignee.empty-dash,
+.todo-due.empty-dash,
+.todo-status.empty-dash {
+  color: var(--empty-dash);
+  font-weight: 400;
+  text-align: center;
+}
+
+.todo-assignee.empty-dash {
+  display: block;
+  text-align: center;
+}
+
+.todo-status.empty-dash {
+  justify-content: center;
 }
 
 .todo-due {
@@ -1172,22 +1767,35 @@ onBeforeUnmount(() => {
 }
 
 .todo-due.urgent {
-  color: #b4544a;
+  color: var(--red-ink);
   font-weight: 600;
 }
 
 .todo-status {
   display: inline-flex;
-  justify-content: center;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--primary);
+  align-items: center;
+  min-width: 0;
+  color: var(--muted-strong);
+}
+
+.todo-action {
+  justify-self: end;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
+  white-space: nowrap;
 }
 
 .foot-btn {
-  margin-top: 14px;
+  display: flex;
+  width: 100%;
+  height: 32px;
+  margin-top: auto;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
 }
 
 /* 最近动态时间线 */
@@ -1344,13 +1952,32 @@ onBeforeUnmount(() => {
 
 .tl-foot {
   display: flex;
+  gap: 12px;
   height: 32px;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   margin-top: 12px;
   border-top: 1px solid var(--line);
   color: var(--muted-strong);
   font-size: var(--fs-xs);
+}
+
+.tl-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.tl-link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tl-link:hover .tl-title {
+  color: var(--primary);
 }
 
 /* 案件流程 */
@@ -1371,7 +1998,10 @@ onBeforeUnmount(() => {
   background: var(--surface-soft);
   color: inherit;
   text-decoration: none;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 /* 可点：整块进入对应阶段的案件列表 */
@@ -1408,7 +2038,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 2.5px var(--dot-ring);
 }
 
-/* 五阶段用五个明确分开的色相：沙金 → 赭橙 → 钢蓝 → 青绿 → 墨绿 */
+/* 七个阶段用七个明确分开的色相：沙金 → 赭橙 → 钢蓝 → 青绿 → 墨绿 → 绛红 → 雾紫蓝 */
 .tone-0 {
   --dot: #c2913a;
   --dot-ring: rgba(194, 145, 58, 0.2);
@@ -1432,6 +2062,16 @@ onBeforeUnmount(() => {
 .tone-4 {
   --dot: #2e5b45;
   --dot-ring: rgba(46, 91, 69, 0.2);
+}
+
+.tone-5 {
+  --dot: #b5566e;
+  --dot-ring: rgba(181, 86, 110, 0.2);
+}
+
+.tone-6 {
+  --dot: #6f7fae;
+  --dot-ring: rgba(111, 127, 174, 0.2);
 }
 
 .flow-count {
@@ -1460,7 +2100,7 @@ onBeforeUnmount(() => {
 .flow-arrow {
   display: grid;
   flex: 0 0 20px;
-  color: #b3bbae;
+  color: var(--muted);
   place-items: center;
 }
 
@@ -1474,27 +2114,29 @@ onBeforeUnmount(() => {
 }
 
 .branch-arrow {
-  color: #b4544a;
+  color: var(--red-ink);
   font-size: var(--fs-md);
 }
 
 .branch-chip {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
   text-decoration: none;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .branch-chip.reject {
-  border: 1px solid #f0d5d1;
-  background: rgba(180, 84, 74, 0.08);
-  color: #b4544a;
+  border: 1px solid var(--red);
+  background: var(--red);
+  color: var(--red-ink);
 }
 
 .branch-chip.reject:hover {
-  border-color: #e3bdb7;
-  background: rgba(180, 84, 74, 0.14);
+  border-color: var(--red-ink);
+  background: var(--red);
 }
 
 .branch-chip.expire {
@@ -1504,28 +2146,39 @@ onBeforeUnmount(() => {
 }
 
 .branch-chip.expire:hover {
-  border-color: #c9cdc5;
-  background: #eef0ea;
+  border-color: var(--muted);
+  background: var(--line);
 }
 
 /* 年费提醒 */
 .fee-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
+  justify-content: space-between;
   gap: 10px;
+  margin-bottom: 12px;
+}
+
+.fee-foot {
+  margin-top: auto;
 }
 
 .fee-item {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 14px;
+  min-height: 56px;
+  padding: 8px 14px;
   border: 1px solid var(--line);
   border-left: 3px solid transparent;
   border-radius: 10px;
   background: var(--surface);
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 
 .fee-item:hover {
@@ -1607,6 +2260,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  margin-bottom: 14px;
 }
 
 .deadline-row {
@@ -1664,9 +2318,11 @@ onBeforeUnmount(() => {
 }
 
 .deadline-label {
-  margin-top: 5px;
+  flex: 0 0 auto;
+  align-self: center;
   color: var(--muted-strong);
   font-size: var(--fs-xs);
+  white-space: nowrap;
 }
 
 .deadline-label.urgent {
@@ -1806,16 +2462,16 @@ onBeforeUnmount(() => {
     font-size: var(--fs-xs);
   }
 
-  /* 待办表格的四列在窄屏放不下，改为两行布局 */
+  /* 待办表格的多列在窄屏放不下，改为两行布局 */
   .todo-head {
     display: none;
   }
 
   .todo-row {
     grid-template-areas:
-      "title status"
-      "due due";
-    grid-template-columns: minmax(0, 1fr) auto;
+      "title status action"
+      "due due due";
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 6px 8px;
   }
 
@@ -1833,6 +2489,10 @@ onBeforeUnmount(() => {
 
   .todo-status {
     grid-area: status;
+  }
+
+  .todo-action {
+    grid-area: action;
   }
 }
 
@@ -1968,7 +2628,10 @@ onBeforeUnmount(() => {
   background: var(--surface);
   color: inherit;
   text-decoration: none;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
 }
 
 .link-item:hover {
@@ -2002,7 +2665,9 @@ onBeforeUnmount(() => {
   opacity: 0;
   transform: translateY(-2px);
   pointer-events: none;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
 }
 
 .link-item:hover::after,
@@ -2032,7 +2697,9 @@ onBeforeUnmount(() => {
 .link-arrow {
   flex: none;
   color: var(--muted-strong);
-  transition: color 0.16s ease, transform 0.16s ease;
+  transition:
+    color 0.16s ease,
+    transform 0.16s ease;
 }
 
 .link-item:hover .link-arrow {
@@ -2059,5 +2726,295 @@ onBeforeUnmount(() => {
   .link-groups {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* 生命周期分布图：右上角设置按钮 */
+.chart-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-settings {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted-strong);
+  cursor: pointer;
+  place-items: center;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.chart-settings:hover {
+  background: var(--surface-soft);
+  color: var(--primary);
+}
+
+.chart-settings:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* 生命周期分布图设置弹窗 */
+.lc-loading {
+  padding: 28px 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.lc-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lc-tip {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.lc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lc-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lc-section-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.lc-section-head span {
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+}
+
+.lc-group {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  transition:
+    background 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.lc-group.is-hidden,
+.lc-closed.is-hidden {
+  background: var(--surface-soft);
+  opacity: 0.72;
+}
+
+.lc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lc-color {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  overflow: hidden;
+  border: 1px solid rgba(29, 33, 30, 0.12);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.lc-color input {
+  position: absolute;
+  inset: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 12px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lc-name {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.lc-name:focus {
+  border-color: var(--primary);
+  outline: 2px solid rgba(46, 91, 69, 0.18);
+}
+
+.lc-name::placeholder {
+  color: var(--muted-strong);
+  font-weight: 400;
+}
+
+.lc-count {
+  flex: none;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.lc-order {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.lc-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+
+.lc-icon-btn:hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--primary);
+}
+
+.lc-icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.3;
+}
+
+.flip {
+  transform: rotate(180deg);
+}
+
+.lc-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.lc-switch input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.lc-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.lc-stage {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.lc-stage:hover {
+  border-color: var(--muted);
+  color: var(--ink-2);
+}
+
+.lc-stage.is-on {
+  border-color: var(--green-ink);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.lc-closed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.lc-closed-name {
+  flex: 1;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.lc-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lc-footer-gap {
+  flex: 1;
+}
+</style>
+
+<!-- el-tooltip 挂载在 body 下，需用全局样式覆盖：浅色底 + 细描边，不带黑框 -->
+<style>
+.flow-hint-tip.el-popper {
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 8px 22px rgba(30, 40, 30, 0.1);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.flow-hint-tip.el-popper .el-popper__arrow::before {
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
 </style>

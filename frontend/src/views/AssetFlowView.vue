@@ -1,9 +1,9 @@
 <template>
   <div class="page">
     <div>
-      <router-link class="back-link" :to="`/assets/${assetId}`">
+      <router-link class="back-link" :to="backLink.to">
         <AppIcon name="chevron-left" :size="14" />
-        返回案件详情
+        {{ backLink.label }}
       </router-link>
     </div>
 
@@ -19,10 +19,10 @@
       <div class="head-side">
         <div class="operator-box">
           <span class="operator-label">当前操作员</span>
-          <span class="operator-static">{{ currentOperator || "—" }}</span>
+          <span class="operator-static">{{ currentOperator || "–" }}</span>
           <span class="admin-tag" :class="{ limited: !isAdmin }">
             <AppIcon name="user" :size="12" />
-            {{ isAdmin ? "管理员" : "无权限" }}
+            {{ isAdmin ? "可操作" : "无权限" }}
           </span>
         </div>
         <StatusTag :status="asset.stage" />
@@ -40,37 +40,46 @@
           <div>
             <h2 class="card-title">当前阶段与操作</h2>
             <p class="card-subtitle">
-              仅专利管理员可变更阶段与法律状态；每次操作都会记录操作人、前后状态与说明。
+              需具备「流程推进」功能权限才可变更阶段与法律状态；每次操作都会记录操作人、前后状态与说明。
             </p>
           </div>
           <span class="progress-pill">
-            <template v-if="workflow.current_index === null">未匹配流程</template>
-            <template v-else>第 {{ workflow.current_index + 1 }} / {{ workflow.stages.length }} 阶段</template>
+            <template v-if="workflow.current_index === null"
+              >未匹配流程</template
+            >
+            <template v-else
+              >第 {{ workflow.current_index + 1 }} /
+              {{ workflow.stages.length }} 阶段</template
+            >
             <span v-if="workflow.is_closed" class="tag tag-gray">已归档</span>
           </span>
         </div>
 
         <div v-if="!isAdmin" class="admin-warning">
           <AppIcon name="bell" :size="14" />
-          当前账号「{{ session.displayName }}」为只读用户，仅可查看案件状态与流程，不能执行变更操作。
+          当前账号「{{
+            session.displayName
+          }}」未开放「流程推进」功能，仅可查看案件状态与流程，不能执行变更操作。
         </div>
 
         <div class="admin-summary">
           <div class="summary-item">
             <span class="summary-label">当前阶段</span>
-            <span class="summary-value"><StatusTag :status="workflow.current_stage" /></span>
+            <span class="summary-value"
+              ><StatusTag :status="workflow.current_stage"
+            /></span>
           </div>
           <div class="summary-item">
             <span class="summary-label">法律状态</span>
-            <span class="summary-value">{{ workflow.current_status || "—" }}</span>
+            <span class="summary-value">{{
+              workflow.current_status || "–"
+            }}</span>
           </div>
           <div class="summary-item">
             <span class="summary-label">流程模板</span>
-            <span class="summary-value">{{ workflow.template_name || "系统默认流程" }}</span>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">下一阶段</span>
-            <span class="summary-value">{{ workflow.next_stage || "—" }}</span>
+            <span class="summary-value">{{
+              workflow.template_name || "系统默认流程"
+            }}</span>
           </div>
         </div>
 
@@ -80,12 +89,15 @@
             :key="`${stage}-${index}`"
             class="track-node"
             :class="{
-              done: workflow.current_index !== null && index < workflow.current_index,
+              done:
+                workflow.current_index !== null &&
+                index < workflow.current_index,
               current: stage === workflow.current_stage,
               closed: workflow.close_stages.includes(stage),
             }"
           >
-            <em>{{ index + 1 }}</em>{{ stage }}
+            <em>{{ index + 1 }}</em
+            >{{ stage }}
           </span>
         </div>
 
@@ -108,7 +120,12 @@
             <AppIcon name="arrow-right" :size="14" />
             推进到「{{ workflow.next_stage || "下一阶段" }}」
           </button>
-          <button class="btn btn-ghost" type="button" :disabled="!isAdmin" @click="openTransition('set_stage')">
+          <button
+            class="btn btn-ghost"
+            type="button"
+            :disabled="!isAdmin"
+            @click="openTransition('set_stage')"
+          >
             指定阶段
           </button>
           <button
@@ -120,7 +137,13 @@
           >
             归档结案
           </button>
-          <button v-else class="btn btn-soft" type="button" :disabled="!isAdmin" @click="openTransition('reopen')">
+          <button
+            v-else
+            class="btn btn-soft"
+            type="button"
+            :disabled="!isAdmin"
+            @click="openTransition('reopen')"
+          >
             重新激活
           </button>
         </div>
@@ -129,8 +152,10 @@
           流转规则：
           {{ workflow.policy.allow_back ? "允许回退" : "禁止回退" }} ·
           {{ workflow.policy.require_note ? "变更须填说明" : "说明选填" }} ·
-          法律状态随流程阶段自动推导
-          <span v-if="workflow.policy.admins.length"> · 管理员 {{ workflow.policy.admins.join("、") }}</span>
+          法律状态独立维护，阶段推进仅带出建议值
+          <span v-if="workflow.policy.admins.length">
+            · 管理员 {{ workflow.policy.admins.join("、") }}</span
+          >
         </p>
       </section>
 
@@ -140,28 +165,45 @@
           <span class="tag tag-beige">{{ asset.transitions.length }} 条</span>
         </div>
         <div v-if="asset.transitions.length" class="transition-list">
-          <div v-for="item in asset.transitions" :key="item.id" class="transition-item">
-            <span class="transition-dot" :class="{ reopen: item.action === 'reopen' }" />
+          <div
+            v-for="item in asset.transitions"
+            :key="item.id"
+            class="transition-item"
+          >
+            <span
+              class="transition-dot"
+              :class="{ reopen: item.action === 'reopen' }"
+            />
             <div class="transition-body">
               <div class="transition-title">
                 {{ item.action_label }}
-                <span class="transition-by">{{ item.operator || "未记录" }}</span>
-                <span class="transition-time">{{ formatDateTime(item.created_at) }}</span>
+                <span class="transition-by">{{
+                  item.operator || "未记录"
+                }}</span>
+                <span class="transition-time">{{
+                  formatDateTime(item.created_at)
+                }}</span>
               </div>
               <div class="transition-detail">
                 <template v-if="item.from_stage !== item.to_stage">
-                  阶段 {{ item.from_stage }} → <strong>{{ item.to_stage }}</strong>
+                  阶段 {{ item.from_stage }} →
+                  <strong>{{ item.to_stage }}</strong>
                 </template>
                 <template v-if="item.from_status !== item.to_status">
                   <span v-if="item.from_stage !== item.to_stage">；</span>
-                  状态 {{ item.from_status }} → <strong>{{ item.to_status }}</strong>
+                  状态 {{ item.from_status }} →
+                  <strong>{{ item.to_status }}</strong>
                 </template>
               </div>
-              <div v-if="item.note" class="transition-note">说明：{{ item.note }}</div>
+              <div v-if="item.note" class="transition-note">
+                说明：{{ item.note }}
+              </div>
             </div>
           </div>
         </div>
-        <div v-else class="empty">尚无状态变更记录，管理员操作后将在此留痕。</div>
+        <div v-else class="empty">
+          尚无状态变更记录，管理员操作后将在此留痕。
+        </div>
       </section>
     </template>
 
@@ -188,17 +230,45 @@
                   : "目标阶段"
             }}
           </label>
-          <el-select v-model="transitionDialog.target" placeholder="选择目标阶段">
-            <el-option v-for="stage in stageChoices" :key="stage" :label="stage" :value="stage" />
+          <el-select
+            v-model="transitionDialog.target"
+            placeholder="选择目标阶段"
+          >
+            <el-option
+              v-for="stage in stageChoices"
+              :key="stage"
+              :label="stage"
+              :value="stage"
+            />
           </el-select>
           <span v-if="transitionDialog.target" class="field-hint">
-            法律状态将自动变为「{{ statusMapLabel(transitionDialog.target) }}」。
+            建议法律状态「{{
+              statusMapLabel(transitionDialog.target)
+            }}」，可在下方修改。
           </span>
         </div>
 
         <div class="field">
+          <label>法律状态（可修改）</label>
+          <el-select
+            v-model="transitionDialog.legal_status"
+            filterable
+            placeholder="保持当前状态"
+          >
+            <el-option
+              v-for="item in legalStatusOptions"
+              :key="item"
+              :label="item"
+              :value="item"
+            />
+          </el-select>
+        </div>
+
+        <div class="field">
           <label>操作人</label>
-          <div class="field-static">{{ transitionDialog.operator || currentOperator || "—" }}</div>
+          <div class="field-static">
+            {{ transitionDialog.operator || currentOperator || "–" }}
+          </div>
         </div>
 
         <div class="field">
@@ -218,30 +288,42 @@
 
         <template v-if="transitionDialog.action === 'advance'">
           <div class="field">
-            <label>截止日期</label>
+            <label>下一截止日期</label>
             <el-date-picker
               v-model="transitionDialog.due_on"
               type="date"
               value-format="YYYY-MM-DD"
-              placeholder="选填"
+              placeholder="选填，推进后同步到案件"
               style="width: 100%"
             />
           </div>
           <div class="flow-two">
             <div class="field">
               <label>跟进人</label>
-              <el-input v-model="transitionDialog.follow_up" maxlength="64" placeholder="选填" />
+              <el-input
+                v-model="transitionDialog.follow_up"
+                maxlength="64"
+                placeholder="选填"
+              />
             </div>
             <div class="field">
               <label>对接人</label>
-              <el-input v-model="transitionDialog.contact" maxlength="64" placeholder="选填" />
+              <el-input
+                v-model="transitionDialog.contact"
+                maxlength="64"
+                placeholder="选填"
+              />
             </div>
           </div>
         </template>
       </div>
 
       <template #footer>
-        <button class="btn btn-ghost" type="button" @click="transitionDialog.visible = false">
+        <button
+          class="btn btn-ghost"
+          type="button"
+          @click="transitionDialog.visible = false"
+        >
           取消
         </button>
         <button
@@ -268,24 +350,37 @@ import { useSettingsStore } from "@/stores/settings";
 import { useSessionStore } from "@/stores/session";
 import type { AssetDetail, TransitionAction } from "@/types/ip";
 import { formatDateTime } from "@/utils/format";
-import { setBreadcrumb } from "@/utils/breadcrumb";
+import {
+  ensureParentCrumb,
+  previousCrumb,
+  setCurrentLabel,
+} from "@/utils/breadcrumb";
 
 const route = useRoute();
 const settingsStore = useSettingsStore();
 const session = useSessionStore();
 
 const assetId = computed(() => Number(route.params.id));
+// 「返回」沿访问路径原路返回；上一站是所属案件时统一文案为「返回案件详情」
+const backLink = computed(() => {
+  const fallback = { label: "返回案件详情", to: `/assets/${assetId.value}` };
+  const prev = previousCrumb();
+  if (!prev?.to) return fallback;
+  if (prev.to.split("?")[0] === `/assets/${assetId.value}`) return fallback;
+  return { label: `返回${prev.label}`, to: prev.to };
+});
 const asset = ref<AssetDetail | null>(null);
 const loadError = ref(false);
 const workflow = computed(() => asset.value?.workflow ?? null);
 // 以登录角色为唯一权限来源（旧的管理员名单仅供展示）
-const isAdmin = computed(() => session.isAdmin);
+const isAdmin = computed(() => session.can("workflow_ops"));
 const currentOperator = computed(() => session.displayName);
 
 const transitionDialog = reactive({
   visible: false,
   action: "advance" as TransitionAction,
   target: "",
+  legal_status: "",
   operator: "",
   note: "",
   due_on: "",
@@ -299,6 +394,7 @@ const ACTION_TITLES: Record<TransitionAction, string> = {
   back: "回退到上一阶段",
   set_stage: "指定案件阶段",
   set_type: "指定申请类型",
+  set_status: "仅修改法律状态",
   close: "归档结案",
   reopen: "重新激活案件",
 };
@@ -339,6 +435,13 @@ function statusMapLabel(stage: string): string {
   return workflow.value?.policy.stage_status_map[stage] || "保持当前状态";
 }
 
+/** 官方口径法律状态全集（字典驱动） */
+const legalStatusOptions = computed(() =>
+  (settingsStore.settings?.dicts.legal_status ?? [])
+    .filter((item) => item.enabled)
+    .map((item) => item.name),
+);
+
 function openTransition(action: TransitionAction) {
   const wf = workflow.value;
   if (!wf) return;
@@ -348,7 +451,18 @@ function openTransition(action: TransitionAction) {
   transitionDialog.due_on = "";
   transitionDialog.follow_up = "";
   transitionDialog.contact = "";
-  transitionDialog.target = action === "close" ? "已授权" : action === "reopen" ? wf.reopen_stage : "";
+  transitionDialog.target =
+    action === "close" ? "已授权" : action === "reopen" ? wf.reopen_stage : "";
+  // 法律状态与阶段解耦：默认带出目标阶段的建议值，可在弹窗中单独修改
+  const suggestionStage =
+    action === "advance"
+      ? wf.next_stage
+      : action === "back"
+        ? wf.prev_stage
+        : transitionDialog.target;
+  transitionDialog.legal_status =
+    (suggestionStage && wf.policy.stage_status_map[suggestionStage]) ||
+    wf.current_status;
   transitionDialog.visible = true;
 }
 
@@ -372,11 +486,21 @@ async function confirmTransition() {
     const detail = await api.applyTransition(asset.value.id, {
       action: transitionDialog.action,
       target: needsStageTarget.value ? transitionDialog.target : "",
+      legal_status: transitionDialog.legal_status || "",
       operator: transitionDialog.operator.trim(),
       note: transitionDialog.note.trim(),
-      due_on: transitionDialog.action === "advance" ? transitionDialog.due_on || undefined : undefined,
-      follow_up: transitionDialog.action === "advance" ? transitionDialog.follow_up.trim() : "",
-      contact: transitionDialog.action === "advance" ? transitionDialog.contact.trim() : "",
+      due_on:
+        transitionDialog.action === "advance"
+          ? transitionDialog.due_on || undefined
+          : undefined,
+      follow_up:
+        transitionDialog.action === "advance"
+          ? transitionDialog.follow_up.trim()
+          : "",
+      contact:
+        transitionDialog.action === "advance"
+          ? transitionDialog.contact.trim()
+          : "",
     });
     asset.value = detail;
     transitionDialog.visible = false;
@@ -389,22 +513,15 @@ async function confirmTransition() {
 }
 
 async function load() {
-  const fallback = [
-    { label: "专利案件", to: "/assets" },
-    { label: "状态与流程操作" },
-  ];
   try {
     asset.value = await api.asset(assetId.value);
     loadError.value = false;
-    // 流程页挂在某个案件下，路径里带出案件名，末段才是本页
-    setBreadcrumb([
-      { label: "专利案件", to: "/assets" },
-      { label: asset.value.name, to: `/assets/${assetId.value}` },
-      { label: "状态与流程操作" },
-    ]);
+    // 流程页挂在某个案件下：确保面包屑里有上级案件（直接打开时自动补上），末段是本页
+    ensureParentCrumb(asset.value.name, `/assets/${assetId.value}`);
+    setCurrentLabel("状态与流程操作", `/assets/${assetId.value}/flow`);
   } catch (error) {
     loadError.value = true;
-    setBreadcrumb(fallback);
+    setCurrentLabel("状态与流程操作", `/assets/${assetId.value}/flow`);
     ElMessage.error(error instanceof Error ? error.message : "加载失败");
   }
 }
@@ -456,7 +573,7 @@ onMounted(async () => {
 
 .dot-sep {
   margin: 0 8px;
-  color: #c6c9c1;
+  color: var(--muted);
 }
 
 .head-side {
@@ -538,17 +655,17 @@ onMounted(async () => {
   gap: 8px;
   margin-top: 16px;
   padding: 10px 14px;
-  border: 1px solid #f0d9d5;
-  border-radius: 10px;
-  background: #fdf5f3;
-  color: #a05247;
+  border: 1px solid var(--red);
+  border-radius: var(--radius-md);
+  background: var(--red);
+  color: var(--red-ink);
   font-size: var(--fs-xs);
   line-height: 1.7;
 }
 
 .admin-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 18px;
 }
@@ -559,7 +676,7 @@ onMounted(async () => {
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 
@@ -584,7 +701,7 @@ onMounted(async () => {
   margin-top: 16px;
   padding: 14px;
   border: 1px dashed var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: var(--surface-soft);
 }
 
@@ -594,7 +711,7 @@ onMounted(async () => {
   gap: 6px;
   padding: 5px 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--muted-strong);
   font-size: var(--fs-xs);
@@ -614,15 +731,15 @@ onMounted(async () => {
 }
 
 .track-node.done {
-  border-color: #cde2ca;
-  background: #f2f8ee;
-  color: var(--primary);
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--green-ink);
 }
 
 .track-node.done em,
 .track-node.current em {
   background: var(--primary);
-  color: #fff;
+  color: var(--surface);
 }
 
 .track-node.current {
@@ -779,11 +896,6 @@ onMounted(async () => {
   font-size: var(--fs-sm);
 }
 
-.field-hint {
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-}
-
 .required {
   margin-left: 2px;
   color: var(--red-ink);
@@ -791,7 +903,7 @@ onMounted(async () => {
 
 @media (max-width: 900px) {
   .admin-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   }
 
   .case-name {

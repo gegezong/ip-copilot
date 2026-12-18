@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.agnes-ai.cn/v1"
     ai_api_key: SecretStr = SecretStr("")
     ai_model: str = "agnes-3.0-flash"
+    # 可在 AI 助手中切换的模型列表：逗号分隔（如 glm-5.3-flash,glm-4.7-flash），
+    # 或 JSON 数组做逐模型覆盖（model/label/base_url/api_key/thinking）；
+    # 留空时仅提供 AI_MODEL 一个模型。密钥仍统一放在 .env，不进数据库。
+    ai_models: SecretStr = SecretStr("")
     # GLM 思考档位：low/high/max 降低思考开销；disabled 关闭思考；留空不带该参数
     ai_thinking: str = "low"
     ai_timeout: float = 60.0
@@ -65,6 +69,15 @@ class Settings(BaseSettings):
     # ---------- 通知 ----------
     # 消息通知里附带的跳转链接前缀，例如 https://ip.example.com；留空则不带链接
     public_base_url: str = ""
+
+    # ---------- 钉钉扫码登录（可选，三项留空则登录页不显示钉钉入口） ----------
+    # 钉钉开放平台「企业内部应用」的 AppKey / AppSecret
+    dingtalk_app_key: str = ""
+    dingtalk_app_secret: SecretStr = SecretStr("")
+    # 回调地址，需与钉钉后台配置一致，例如 https://ip.example.com/api/v1/auth/dingtalk/callback
+    dingtalk_redirect_uri: str = ""
+    # 企业 CorpId（可选，预留）
+    dingtalk_corp_id: str = ""
 
     @model_validator(mode="after")
     def _check_production(self) -> "Settings":
@@ -90,6 +103,18 @@ class Settings(BaseSettings):
     def ai_key(self) -> str:
         """取出 AI 密钥明文，仅在发起外部请求时使用。"""
         return self.ai_api_key.get_secret_value().strip()
+
+    @property
+    def dingtalk_secret_value(self) -> str:
+        return self.dingtalk_app_secret.get_secret_value().strip()
+
+    @property
+    def dingtalk_enabled(self) -> bool:
+        return bool(
+            self.dingtalk_app_key.strip()
+            and self.dingtalk_secret_value
+            and self.dingtalk_redirect_uri.strip()
+        )
 
     @property
     def sqlalchemy_url(self) -> str:

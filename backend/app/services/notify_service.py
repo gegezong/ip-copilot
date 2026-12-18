@@ -21,7 +21,7 @@ from app.integrations.base import (
     OutboundMessage,
     build_provider,
 )
-from app.models.ip import Activity, Deadline, IpAsset, ReviewItem
+from app.models.ip import Activity, Deadline, IpAsset, ReviewItem, Task
 from app.models.notify import NotifyChannel, NotifyDelivery
 from app.models.system import SystemConfig
 
@@ -154,73 +154,80 @@ def _asset_info(session: Session) -> dict[int, tuple[str, str, str]]:
 
 
 def collect_events(session: Session, policy: dict | None = None, today: date | None = None) -> list[dict]:
-    """把业务数据折算成待推送事件，与渠道无关。"""
+    """把待办中心未完成事项折算成推送事件，与渠道无关。
+
+    事件源统一为 tasks 表：review / deadline 来源分别映射为待复核与期限提醒，
+    链接指向待办详情。ref_key 带事项 ID + 日期，保证同一待办每天最多推一次。
+    """
     policy = policy or get_policy(session)
     today = today or date.today()
-    horizon = today + timedelta(days=int(policy.get("deadline_days", 7)))
     asset_info = _asset_info(session)
     events: list[dict] = []
 
+    open_statuses = ("待处理", "处理中", "待复核", "稍后处理")
     rows = session.scalars(
-        select(Deadline).where(Deadline.status != "已完成").order_by(Deadline.due_on.asc())
+        select(Task)
+        .where(Task.source_type.in_(["review", "deadline"]), Task.status.in_(open_statuses))
+        .order_by(Task.due_on.asc())
     ).all()
-    for item in rows:
-        if item.due_on is None:
-            continue
-        if item.due_on < today:
-            if not policy.get("include_overdue", True):
+
+    for task in rows:
+        name, case_no, owner = asset_info.get(task.asset_id, ("", "", ""))
+        if task.source_type == "review":
+            if not policy.get("review_enabled", True):
                 continue
-            event = "deadline_overdue"
-            days_text = f"已逾期 {(today - item.due_on).days} 天"
-        elif item.due_on <= horizon:
-            event = "deadline_due"
-            days_text = "今天到期" if item.due_on == today else f"{item.due_on.isoformat()}（{(item.due_on - today).days} 天后）"
+            event = "review_pending"
+            title = f"待复核：{task.title}"
+            due_text = f"\n- 截止：{task.due_label}" if task.due_on else ""
+            body = (
+                f"- 事项：{task.title}\n"
+                f"- 案件：{name or '未关联'}（{case_no or '无案号'}）\n"
+                f"- 负责人：{task.assignee or owner or '待分配'}{due_text}"
+            )
         else:
-            continue
-        name, case_no, owner = asset_info.get(item.asset_id, ("", "", ""))
+            # deadline 来源：按任务级截止日判断预警窗口
+            if task.due_on is None:
+                continue
+            horizon = today + timedelta(days=int(policy.get("deadline_days", 7)))
+            if task.due_on < today:
+                if not policy.get("include_overdue", True):
+                    continue
+                event = "deadline_overdue"
+                days_text = f"已逾期 {(today - task.due_on).days} 天"
+            elif task.due_on <= horizon:
+                event = "deadline_due"
+                days_text = (
+                    "今天到期"
+                    if task.due_on == today
+                    else f"{task.due_on.isoformat()}（{(task.due_on - today).days} 天后）"
+                )
+            else:
+                continue
+            title = f"{EVENT_LABELS[event]}：{task.title}"
+            body = (
+                f"- 事项：{task.title}\n"
+                f"- 案件：{name or '未关联'}（{case_no or '无案号'}）\n"
+                f"- 负责人：{task.assignee or owner or '待分配'}\n"
+                f"- 截止：{days_text}"
+            )
         events.append(
             {
                 "event": event,
                 "event_label": EVENT_LABELS[event],
-                "ref_key": f"{event}:{item.id}:{today.isoformat()}",
-                "title": f"{EVENT_LABELS[event]}：{item.title}",
-                "body": (
-                    f"- 事项：{item.title}\n"
-                    f"- 案件：{name or '未关联'}（{case_no or '无案号'}）\n"
-                    f"- 负责人：{owner or '待分配'}\n"
-                    f"- 截止：{days_text}"
-                ),
-                "asset_id": item.asset_id,
+                "ref_key": f"{event}:{task.id}:{today.isoformat()}",
+                "title": title,
+                "body": body,
+                "asset_id": task.asset_id,
+                "link_path": f"/todos?id={task.id}",
             }
         )
-
-    if policy.get("review_enabled", True):
-        pending = session.scalars(
-            select(ReviewItem).where(ReviewItem.status == "待复核")
-        ).all()
-        for item in pending:
-            name, case_no, owner = asset_info.get(item.asset_id, ("", "", ""))
-            events.append(
-                {
-                    "event": "review_pending",
-                    "event_label": EVENT_LABELS["review_pending"],
-                    "ref_key": f"review_pending:{item.id}:{today.isoformat()}",
-                    "title": f"待复核：{item.title}",
-                    "body": (
-                        f"- 事项：{item.title}\n"
-                        f"- 案件：{name or '未关联'}（{case_no or '无案号'}）\n"
-                        f"- 负责人：{owner or '待分配'}"
-                    ),
-                    "asset_id": item.asset_id,
-                }
-            )
 
     return events
 
 
-def _link_url() -> str:
+def _link_url(path: str = "/todos") -> str:
     base = (settings.public_base_url or "").strip().rstrip("/")
-    return f"{base}/deadlines" if base else ""
+    return f"{base}{path}" if base else ""
 
 
 # ---------- 投递 ----------
@@ -238,7 +245,8 @@ def _deliver(session: Session, channel: NotifyChannel, event: dict) -> tuple[str
         return "skipped", ""
 
     message = OutboundMessage(
-        title=event["title"], body=event["body"], link_url=_link_url()
+        title=event["title"], body=event["body"],
+        link_url=_link_url(event.get("link_path", "/todos")),
     )
     attempts = (existing.attempts if existing else 0) + 1
     try:

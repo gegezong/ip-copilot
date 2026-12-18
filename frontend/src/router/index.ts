@@ -1,12 +1,23 @@
 import { createRouter, createWebHistory } from "vue-router";
 import AppLayout from "@/components/AppLayout.vue";
 import { useSessionStore } from "@/stores/session";
+import { recordNavigation } from "@/utils/breadcrumb";
 
-// 只读用户不可访问的路由（菜单同步隐藏）
-const ADMIN_ONLY_PREFIXES = ["/team", "/settings", "/assets/import", "/assets/new"];
+// 仅管理员可访问的路由（菜单同步隐藏）；人员管理额外允许只读审计员进入
+const ADMIN_ONLY_PREFIXES = ["/settings"];
 function isAdminOnly(path: string): boolean {
-  return ADMIN_ONLY_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`)) ||
-    /^\/assets\/\d+\/flow\/?$/.test(path);
+  return ADMIN_ONLY_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+}
+function isTeamPath(path: string): boolean {
+  return path === "/team" || path.startsWith("/team/");
+}
+
+// 需要具体功能权限的路由：未开放对应功能时跳回概览
+function requiredRouteFeature(path: string): string | null {
+  if (path === "/assets/new") return "asset_create";
+  if (path === "/assets/import" || path.startsWith("/assets/import/")) return "asset_import";
+  if (/^\/assets\/\d+\/flow\/?$/.test(path)) return "workflow_ops";
+  return null;
 }
 
 const router = createRouter({
@@ -30,6 +41,12 @@ const router = createRouter({
           meta: { title: "概览" },
         },
         {
+          path: "activities",
+          name: "activities",
+          component: () => import("@/views/ActivitiesView.vue"),
+          meta: { title: "最近动态" },
+        },
+        {
           path: "assets",
           name: "assets",
           component: () => import("@/views/AssetsView.vue"),
@@ -45,7 +62,7 @@ const router = createRouter({
           path: "assets/new",
           name: "asset-create",
           component: () => import("@/views/AssetCreateView.vue"),
-          meta: { title: "新建专利案件", trail: [{ label: "专利案件", to: "/assets" }] },
+          meta: { title: "新建案件", trail: [{ label: "专利案件", to: "/assets" }] },
         },
         {
           path: "assets/:id",
@@ -78,10 +95,14 @@ const router = createRouter({
           meta: { title: "人员管理" },
         },
         {
-          path: "reviews",
-          name: "reviews",
-          component: () => import("@/views/ReviewsView.vue"),
+          path: "todos",
+          name: "todos",
+          component: () => import("@/views/TodosView.vue"),
           meta: { title: "待办复核" },
+        },
+        {
+          path: "reviews",
+          redirect: "/todos",
         },
         {
           path: "assistant",
@@ -114,7 +135,19 @@ router.beforeEach(async (to) => {
   if (!session.isAdmin && isAdminOnly(to.path)) {
     return { path: "/dashboard" };
   }
+  if (isTeamPath(to.path) && !session.isAdmin && session.user.role !== "auditor") {
+    return { path: "/dashboard" };
+  }
+  const feature = requiredRouteFeature(to.path);
+  if (feature && !session.can(feature)) {
+    return { path: "/dashboard" };
+  }
   return true;
+});
+
+// 每次跳转成功后记录访问路径，面包屑与「返回」都沿这条路径走
+router.afterEach((to, from) => {
+  recordNavigation(to, from);
 });
 
 export default router;

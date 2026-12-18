@@ -9,19 +9,19 @@ export function parseServerDateTime(value?: string | null): Date | null {
 }
 
 export function formatDate(value?: string | null): string {
-  if (!value) return "—";
+  if (!value) return "–";
   return value.slice(0, 10).replace(/-/g, ".");
 }
 
 export function formatShortDate(value?: string | null): string {
-  if (!value) return "—";
+  if (!value) return "–";
   const text = value.slice(0, 10);
   return text.slice(5).replace("-", "月") + "日";
 }
 
 /** 日期时间统一展示为「YYYY-MM-DD HH:mm」（本地时区，24 小时制）。 */
 export function formatDateTime(value?: string | null): string {
-  if (!value) return "—";
+  if (!value) return "–";
   const date = parseServerDateTime(value);
   if (!date) return value;
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -43,7 +43,7 @@ export function localDateString(date = new Date()): string {
 }
 
 export function dayNumber(value?: string | null): string {
-  if (!value) return "—";
+  if (!value) return "–";
   return String(Number(value.slice(8, 10)));
 }
 
@@ -70,7 +70,7 @@ export function formatMoney(value?: number | null): string {
 
 export function initials(name: string): string {
   const value = name.trim();
-  if (!value) return "—";
+  if (!value) return "–";
   const parts = value.split(/\s+/);
   if (parts.length > 1) {
     return (parts[0][0] + parts[1][0]).toUpperCase();
@@ -79,8 +79,26 @@ export function initials(name: string): string {
 }
 
 export function formatSize(bytes?: number | null): string {
-  if (!bytes || bytes <= 0) return "—";
+  if (!bytes || bytes <= 0) return "–";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** 发明人内部分隔符（顿号/逗号/分号等历史写法）统一视为分隔。 */
+const INVENTOR_SEPARATORS = /[、,，;；/]+/;
+
+/** 将任意分隔写法的发明人串规范为「单空格分隔」。 */
+export function formatInventors(value?: string | null): string {
+  return (value ?? "")
+    .split(INVENTOR_SEPARATORS)
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** 发明人串 → 名字数组（标签输入与展示拆分用）。 */
+export function splitInventors(value?: string | null): string[] {
+  const normalized = formatInventors(value);
+  return normalized ? normalized.split(" ") : [];
 }

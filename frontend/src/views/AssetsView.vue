@@ -6,17 +6,17 @@
         <p class="page-subtitle">从创意交底到申请提交，集中管理每一份专利文件。</p>
       </div>
       <div class="head-actions">
-        <router-link v-if="session.isAdmin" class="btn btn-ghost" to="/assets/import">
+        <router-link v-if="session.can('asset_import')" class="btn btn-ghost" to="/assets/import">
           <AppIcon name="upload" :size="15" />
           导入数据
         </router-link>
-        <button class="btn btn-ghost" type="button" @click="openExport">
+        <button v-if="session.can('asset_export')" class="btn btn-ghost" type="button" @click="openExport">
           <AppIcon name="download" :size="15" />
           导出列表
         </button>
-        <router-link v-if="session.isAdmin" class="btn btn-primary" to="/assets/new">
+        <router-link v-if="session.can('asset_create')" class="btn btn-primary" to="/assets/new">
           <AppIcon name="plus" :size="15" />
-          新建专利案件
+          新建案件
         </router-link>
       </div>
     </section>
@@ -35,10 +35,10 @@
             </template>
           </el-input>
 
-          <el-select v-model="filters.ip_type" placeholder="全部类型" clearable>
+          <el-select v-model="filters.ip_type" class="filter-sel-sm" placeholder="全部类型" clearable>
             <el-option v-for="item in options.types" :key="item" :label="item" :value="item" />
           </el-select>
-          <el-select v-model="filters.stage" placeholder="全部阶段" clearable>
+          <el-select v-model="filters.stage" class="filter-sel-sm" placeholder="全部阶段" clearable>
             <el-option v-for="item in options.stages" :key="item" :label="item" :value="item" />
             <el-option
               label="已归档"
@@ -70,20 +70,36 @@
             clearable
             @change="onCompanyChange"
           />
-          <el-select v-model="filters.agency" placeholder="全部代理公司" clearable>
+          <el-select v-model="filters.agency" class="filter-sel-md" placeholder="全部代理公司" clearable>
             <el-option v-for="item in options.agencies" :key="item" :label="item" :value="item" />
           </el-select>
-          <el-select v-model="filters.owner" placeholder="全部负责人" clearable>
+          <el-select v-model="filters.owner" class="filter-sel-md" placeholder="全部负责人" clearable>
             <el-option v-for="item in options.owners" :key="item" :label="item" :value="item" />
           </el-select>
+          <button
+            class="filter-more"
+            :class="{ 'is-open': advancedOpen, 'is-active': hasAdvancedFilters }"
+            type="button"
+            title="更多筛选"
+            aria-label="更多筛选"
+            :aria-expanded="advancedOpen"
+            @click="advancedOpen = !advancedOpen"
+          >
+            <AppIcon class="more-icon" name="filter" :size="15" />
+          </button>
 
           <div class="filter-tail">
-            <button v-if="hasFilters" class="btn btn-ghost filter-reset" type="button" @click="reset">
+            <button
+              v-if="hasFilters && !advancedVisible"
+              class="btn btn-ghost filter-reset"
+              type="button"
+              @click="reset"
+            >
               <span class="reset-icon">↺</span>
               重置
             </button>
             <button
-              v-if="session.isAdmin"
+              v-if="canSelectMode"
               class="btn filter-batch"
               :class="{ 'is-on': selectMode }"
               type="button"
@@ -96,6 +112,48 @@
           </div>
         </div>
 
+        <div v-show="advancedOpen || hasAdvancedFilters" class="filter-row filter-row-advanced">
+          <el-select
+            v-model="filters.legal_status"
+            class="filter-legal"
+            placeholder="全部法律状态"
+            clearable
+            filterable
+          >
+            <el-option
+              v-for="item in legalStatusOptions"
+              :key="item"
+              :label="item"
+              :value="item"
+            />
+          </el-select>
+          <el-select v-model="filters.date_field" class="filter-date-field" placeholder="选择日期类型" clearable>
+            <el-option label="受理日期" value="filed_on" />
+            <el-option label="授权日期" value="granted_on" />
+            <el-option label="缴费日期" value="fee_due" />
+          </el-select>
+          <el-date-picker
+            v-model="filters.date_range"
+            class="filter-date-range"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="→"
+            start-placeholder="起始日期"
+            end-placeholder="截止日期"
+            unlink-panels
+            clearable
+          />
+          <button
+            v-if="hasFilters && advancedVisible"
+            class="btn btn-ghost filter-reset filter-reset-advanced"
+            type="button"
+            @click="reset"
+          >
+            <span class="reset-icon">↺</span>
+            重置
+          </button>
+        </div>
+
         <p v-if="hasFilters" class="filter-hint">
           已筛选 {{ activeCount }} 项 · 共 {{ total }} 件
         </p>
@@ -105,24 +163,58 @@
         <div v-if="selectMode" class="batch-bar">
           <span class="batch-count">
             <AppIcon name="check" :size="14" />
-            <template v-if="selectedIds.length">
+            <template v-if="allListSelected">
+              已选全部 <strong>{{ total }}</strong> 件案件（含其它分页）
+            </template>
+            <template v-else-if="selectedIds.length">
               已选 <strong>{{ selectedIds.length }}</strong> 件案件
             </template>
             <template v-else-if="items.length">勾选行首方框，或全选本页 {{ items.length }} 件</template>
             <template v-else>当前没有可选择的案件</template>
           </span>
           <div class="batch-actions">
-            <button class="btn btn-soft btn-small" type="button" :disabled="!canBatch" @click="openBatch('advance')">
-              批量推进
+            <button
+              class="btn btn-ghost btn-small"
+              type="button"
+              :disabled="!total || allListSelected || selectAllLoading"
+              @click="selectAllList"
+            >
+              {{
+                allListSelected
+                  ? `已全选 ${total} 件`
+                  : selectAllLoading
+                    ? "正在获取…"
+                    : `全选列表（${total} 件）`
+              }}
             </button>
-            <button class="btn btn-ghost btn-small" type="button" :disabled="!canBatch" @click="openBatch('set_stage')">
-              指定阶段
-            </button>
-            <button class="btn btn-ghost btn-small" type="button" :disabled="!canBatch" @click="openBatch('set_type')">
-              指定类型
-            </button>
-            <button class="btn btn-ghost btn-small danger" type="button" :disabled="!canBatch" @click="batchDelete">
+            <template v-if="session.can('workflow_ops')">
+              <button class="btn btn-soft btn-small" type="button" :disabled="!canBatch" @click="openBatch('advance')">
+                批量推进
+              </button>
+              <button class="btn btn-ghost btn-small" type="button" :disabled="!canBatch" @click="openBatch('set_stage')">
+                指定阶段
+              </button>
+              <button class="btn btn-ghost btn-small" type="button" :disabled="!canBatch" @click="openBatch('set_type')">
+                指定类型
+              </button>
+            </template>
+            <button
+              v-if="session.can('asset_delete')"
+              class="btn btn-ghost btn-small danger"
+              type="button"
+              :disabled="!canBatch"
+              @click="batchDelete"
+            >
               批量删除
+            </button>
+            <button
+              v-if="session.can('asset_export')"
+              class="btn btn-ghost btn-small"
+              type="button"
+              :disabled="!selectedIds.length"
+              @click="openSelectionExport"
+            >
+              局部导出
             </button>
           </div>
           <div class="batch-tail">
@@ -134,7 +226,6 @@
             >
               清空选择
             </button>
-            <span v-if="!isAdmin" class="batch-no-perm">当前操作员无管理员权限</span>
           </div>
         </div>
       </transition>
@@ -143,16 +234,25 @@
         <table class="data-table">
           <colgroup>
             <col v-if="selectMode" class="col-check" />
+            <col class="col-index" />
             <col class="col-name" />
             <col class="col-no" />
             <col class="col-type" />
+            <col class="col-first-inventor" />
             <col class="col-inventor" />
             <col class="col-company" />
             <col class="col-agency" />
+            <col class="col-stage" />
             <col class="col-owner" />
             <col class="col-date" />
-            <col class="col-stage" />
+            <col class="col-date" />
+            <col class="col-legal" />
+            <col class="col-date" />
             <col class="col-fee" />
+            <col class="col-fee-item" />
+            <col v-if="hasRejected" class="col-date" />
+            <col v-if="hasRejected" class="col-review" />
+            <col class="col-note" />
             <col class="col-op" />
           </colgroup>
           <thead>
@@ -167,22 +267,33 @@
                   @change="toggleSelectPage"
                 />
               </th>
-              <th>专利名称</th>
-              <th>专利号</th>
+              <th class="index-col">序号</th>
+              <th class="name-col">知识产权名称</th>
+              <th class="patent-col">专利号</th>
               <th class="type-col">申请类型</th>
-              <th>发明人</th>
+              <th>第一发明人</th>
+              <th class="inventor-col">发明人</th>
               <th class="company-col">公司</th>
               <th class="agency-col">代理公司</th>
+              <th class="stage-col">案件阶段</th>
               <th class="owner-col">负责人</th>
-              <th>申请日</th>
-              <th>案件阶段</th>
-              <th>年费</th>
+              <th class="date-col">受理日期</th>
+              <th class="date-col">授权日期</th>
+              <th class="legal-col">法律状态</th>
+              <th class="date-col">缴费日期</th>
+              <th class="fee-col">缴费金额</th>
+              <th>费用项目</th>
+              <template v-if="hasRejected">
+                <th>驳回通知时间</th>
+                <th>是否复审</th>
+              </template>
+              <th class="note-col">备注</th>
               <th class="op-col">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr
-              v-for="item in items"
+              v-for="(item, rowIndex) in items"
               :key="item.id"
               class="row"
               :class="{ selected: selectedIds.includes(item.id) }"
@@ -196,6 +307,7 @@
                   @change="toggleSelect(item.id)"
                 />
               </td>
+              <td class="index-col">{{ (page - 1) * pageSize + rowIndex + 1 }}</td>
               <td class="name-col">
                 <button class="case-link" type="button" @click="open(item.id)">
                   <el-tooltip
@@ -210,21 +322,53 @@
                   <span class="case-meta mono">{{ item.case_no }}</span>
                 </button>
               </td>
-              <td :title="item.application_no || item.grant_no || ''">
-                {{ item.application_no || item.grant_no || "—" }}
+              <td
+                class="patent-col"
+                :class="{ 'empty-val': !(item.application_no || item.grant_no) }"
+                :title="item.application_no || item.grant_no || ''"
+              >
+                {{ item.application_no || item.grant_no || "–" }}
               </td>
               <td class="type-col">
                 <span class="type-badge" :class="typeTone(item.ip_type)">
                   {{ item.ip_type }}
                 </span>
               </td>
-              <td :title="item.first_inventor || ''">{{ item.first_inventor || "—" }}</td>
-              <td class="company-col" :title="displayCompany(item)">{{ displayCompany(item) }}</td>
-              <td class="agency-col" :title="item.agency || ''">{{ item.agency || "—" }}</td>
-              <td class="owner-col" :title="item.owner || ''">{{ item.owner || "—" }}</td>
-              <td>{{ formatDate(item.filed_on) }}</td>
-              <td><StatusTag :status="item.stage" /></td>
-              <td>
+              <td
+                class="first-inv-col"
+                :class="{ 'empty-val': !item.first_inventor }"
+                :title="item.first_inventor || ''"
+              >{{ item.first_inventor || "–" }}</td>
+              <td :title="item.inventors || ''" class="inventor-col">
+                <span class="cell-wrap" :class="{ 'empty-val': !formatInventors(item.inventors) }">{{
+                  formatInventors(item.inventors) || "–"
+                }}</span>
+              </td>
+              <td
+                class="company-col"
+                :class="{ 'empty-val': !item.company }"
+                :title="displayCompany(item)"
+              >{{ displayCompany(item) }}</td>
+              <td
+                class="agency-col"
+                :class="{ 'empty-val': !item.agency }"
+                :title="item.agency || ''"
+              >{{ item.agency || "–" }}</td>
+              <td class="stage-col"><StatusTag :status="item.stage" /></td>
+              <td
+                class="owner-col"
+                :class="{ 'empty-val': !item.owner }"
+                :title="item.owner || ''"
+              >{{ item.owner || "–" }}</td>
+              <td class="date-col" :class="{ 'empty-val': !item.filed_on }">{{ formatDate(item.filed_on) }}</td>
+              <td class="date-col" :class="{ 'empty-val': !item.granted_on }">{{ formatDate(item.granted_on) }}</td>
+              <td class="legal-col">
+                <span class="legal-badge" :style="legalBadgeStyle(item.legal_status)">
+                  {{ item.legal_status }}
+                </span>
+              </td>
+              <td class="date-col" :class="{ 'empty-val': !item.fee_due }">{{ formatDate(item.fee_due) }}</td>
+              <td class="fee-col">
                 <span
                   class="fee-amount"
                   :class="{ zero: !item.fee_amount }"
@@ -232,6 +376,14 @@
                 >
                   ¥{{ formatMoney(item.fee_amount) }}
                 </span>
+              </td>
+              <td class="placeholder-col">–</td>
+              <template v-if="hasRejected">
+                <td class="placeholder-col">–</td>
+                <td class="placeholder-col">–</td>
+              </template>
+              <td class="note-col">
+                <span class="cell-wrap" :class="{ 'empty-val': !item.note }">{{ item.note || "–" }}</span>
               </td>
               <td class="op-col">
                 <el-dropdown
@@ -241,39 +393,43 @@
                   @command="(command: string) => handleRowCommand(command, item)"
                 >
                   <button class="row-btn dots" type="button" title="更多操作">
-                    <span class="dot"></span>
-                    <span class="dot"></span>
-                    <span class="dot"></span>
+                    <AppIcon name="more" :size="20" :stroke-width="3.4" />
                   </button>
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="view">
                         <AppIcon name="eye" :size="14" />
-                        查看
+                        详情
                       </el-dropdown-item>
-                      <template v-if="session.isAdmin">
-                        <el-dropdown-item command="edit">
-                          <AppIcon name="pencil" :size="14" />
-                          编辑
-                        </el-dropdown-item>
-                        <el-dropdown-item command="delete" divided class="danger-item">
-                          <AppIcon name="trash" :size="14" />
-                          删除
-                        </el-dropdown-item>
-                      </template>
+                      <el-dropdown-item
+                        v-if="item.overdue && session.can('workflow_ops')"
+                        command="overdue"
+                      >
+                        <AppIcon name="clock" :size="14" />
+                        逾期处理
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="session.can('asset_delete')"
+                        command="delete"
+                        class="danger-item"
+                      >
+                        <AppIcon name="trash" :size="14" />
+                        删除
+                      </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
               </td>
             </tr>
-            <tr v-if="!loading && !items.length">
-              <td :colspan="selectMode ? 14 : 13" class="empty">没有符合条件的案件</td>
-            </tr>
-            <tr v-if="loading">
-              <td :colspan="selectMode ? 14 : 13" class="empty">正在加载案件…</td>
-            </tr>
           </tbody>
         </table>
+        <div v-if="loading" class="empty-state" role="status">
+          <span>正在加载案件…</span>
+        </div>
+        <div v-else-if="!items.length" class="empty-state" role="status">
+          <AppIcon name="filter" :size="15" />
+          <span>没有符合条件的案件</span>
+        </div>
       </div>
 
       <div class="table-foot">
@@ -379,6 +535,48 @@
       </template>
     </el-dialog>
 
+    <!-- 局部导出：仅导出勾选案件的纯 Excel 表格 -->
+    <el-dialog
+      v-model="selExportOpen"
+      title="局部导出"
+      width="560px"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <p class="export-tip">
+        将导出已选的 <strong>{{ selectedIds.length }}</strong> 件案件为单纯的
+        Excel 表格（不含图表与 AI 分析）。勾选需要包含的字段：
+      </p>
+      <div class="export-toolbar">
+        <button class="btn btn-ghost btn-small" type="button" @click="toggleSelExportFields(true)">
+          全选
+        </button>
+        <button class="btn btn-ghost btn-small" type="button" @click="toggleSelExportFields(false)">
+          清空
+        </button>
+        <span class="export-count">已选 {{ selExportCount }} / {{ EXPORT_FIELDS.length }} 项</span>
+      </div>
+      <div class="export-grid">
+        <label v-for="field in EXPORT_FIELDS" :key="field.key" class="export-item">
+          <input v-model="selExportFields[field.key]" type="checkbox" />
+          {{ field.label }}
+        </label>
+      </div>
+      <template #footer>
+        <span class="dialog-footer">
+          <button class="btn btn-ghost" type="button" @click="selExportOpen = false">取消</button>
+          <button
+            class="btn btn-primary"
+            type="button"
+            :disabled="selExportLoading || !selExportCount"
+            @click="confirmSelectionExport"
+          >
+            {{ selExportLoading ? "导出中…" : "确认导出" }}
+          </button>
+        </span>
+      </template>
+    </el-dialog>
+
     <!-- 批量状态 / 工作流变更 -->
     <el-dialog
       v-model="batchOpen"
@@ -399,6 +597,7 @@
               <el-radio value="advance">推进到下一阶段</el-radio>
               <el-radio value="set_stage">指定阶段</el-radio>
               <el-radio value="set_type">指定类型</el-radio>
+              <el-radio value="set_status">仅修改法律状态</el-radio>
             </el-radio-group>
           </div>
           <div v-if="batchNeedsStage" class="field">
@@ -407,7 +606,7 @@
               <el-option v-for="stage in batchStageChoices" :key="stage" :label="stage" :value="stage" />
             </el-select>
             <p class="field-hint">
-              法律状态随目标阶段自动推导；选择「已授权 / 已驳回 / 已失效」会归档该案件。
+              法律状态默认按阶段带出建议值，可在下方单独指定；选择「已授权 / 已驳回 / 已失效」会归档该案件。
             </p>
           </div>
           <div v-if="batchForm.action === 'set_type'" class="field">
@@ -417,8 +616,31 @@
             </el-select>
           </div>
           <div class="field">
+            <label>
+              法律状态
+              <span v-if="batchNeedsStatus" class="required">*</span>
+              <span v-else class="optional">（选填）</span>
+            </label>
+            <el-select
+              v-model="batchForm.legal_status"
+              clearable
+              filterable
+              :placeholder="batchNeedsStatus ? '选择官方法律状态' : '留空则按阶段带出建议值'"
+            >
+              <el-option v-for="item in legalStatusOptions" :key="item" :label="item" :value="item" />
+            </el-select>
+            <p class="field-hint">
+              法律状态已与案件阶段解耦，对齐国知局公示口径；仅修改法律状态时不改变案件阶段。
+            </p>
+          </div>
+          <div class="field">
             <label>操作人</label>
-            <div class="field-static">{{ currentOperator || "—" }}</div>
+            <div
+              class="field-static"
+              :class="{ 'empty-dash': !currentOperator }"
+            >
+              {{ currentOperator || "–" }}
+            </div>
           </div>
           <div class="field">
             <label>
@@ -470,6 +692,14 @@
         <button v-else class="btn btn-primary" type="button" @click="batchOpen = false">完成</button>
       </template>
     </el-dialog>
+
+    <AssetOverdueDialog
+      :model-value="!!overdueTarget"
+      :asset="overdueTarget"
+      :owners="options.owners"
+      @close="overdueTarget = null"
+      @submitted="onOverdueSubmitted"
+    />
   </div>
 </template>
 
@@ -478,12 +708,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
+import AssetOverdueDialog from "@/components/AssetOverdueDialog.vue";
 import StatusTag from "@/components/StatusTag.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import { useSessionStore } from "@/stores/session";
 import type { AssetBrief, BatchTransitionResult, TransitionAction } from "@/types/ip";
-import { formatDate, formatMoney } from "@/utils/format";
+import { formatDate, formatInventors, formatMoney } from "@/utils/format";
 
 const route = useRoute();
 const router = useRouter();
@@ -498,6 +729,9 @@ const filters = reactive({
   center: "",
   agency: "",
   owner: "",
+  legal_status: "",
+  date_field: "filed_on",
+  date_range: [] as string[],
 });
 // 与后端约定：筛选「已归档（全部）」时匹配所有归档终态
 const ARCHIVED_STAGE_FILTER = "__closed__";
@@ -509,6 +743,7 @@ const options = reactive({
   owners: [] as string[],
 });
 const items = ref<AssetBrief[]>([]);
+const overdueTarget = ref<AssetBrief | null>(null);
 // 仅当名称被省略号截断时才开启悬浮提示
 const nameOverflow = reactive<Record<number, boolean>>({});
 const nameEls = new Map<number, HTMLElement>();
@@ -532,13 +767,63 @@ const deletingId = ref<number | null>(null);
 // ---------------------------------------------------------------------------
 const selectedIds = ref<number[]>([]);
 const selectMode = ref(false);
-const isAdmin = computed(() => session.isAdmin);
-const canBatch = computed(() => isAdmin.value && selectedIds.value.length > 0);
+// 批量处理入口：具备任一可批量执行的功能即可进入选择模式
+const canSelectMode = computed(
+  () =>
+    session.can("workflow_ops") ||
+    session.can("asset_delete") ||
+    session.can("asset_export"),
+);
+// 驳回状态的案件才显示「驳回通知时间 / 是否复审」两列
+const hasRejected = computed(() => items.value.some((item) => item.stage.includes("驳回")));
+const columnCount = computed(
+  () => 18 + (selectMode.value ? 1 : 0) + (hasRejected.value ? 2 : 0),
+);
+const canBatch = computed(() => session.can("workflow_ops") && selectedIds.value.length > 0);
 const workflowPolicy = computed(() => settingsStore.workflowPolicy);
 const currentOperator = computed(() => settingsStore.currentOperator);
 const allStages = computed(() =>
   (settingsStore.settings?.dicts.stage ?? []).map((item) => item.name),
 );
+const legalStatusOptions = computed(
+  () =>
+    (settingsStore.settings?.dicts.legal_status ?? [])
+      .filter((item) => item.enabled)
+      .map((item) => item.name),
+);
+
+// 法律状态徽标配色：优先取基础字典中的状态色（与字典维护页一致），未加载时用内置兜底
+const LEGAL_FALLBACK_COLORS: Record<string, string> = {
+  未提交: "#94a298",
+  申请中: "#c2a878",
+  已受理: "#4a7796",
+  公开: "#5f8fae",
+  实质审查: "#6f7fae",
+  授权: "#3f8a63",
+  驳回: "#b4544a",
+  视为撤回: "#b4845c",
+  主动撤回: "#a08c78",
+  放弃: "#8f8a80",
+  未缴年费终止: "#c9cdc4",
+  期限届满终止: "#9aa39b",
+  无效: "#8b5e52",
+};
+const legalDictColors = computed(() => {
+  const map: Record<string, string> = {};
+  (settingsStore.settings?.dicts.legal_status ?? []).forEach((item) => {
+    if (item.color) map[item.name] = item.color;
+  });
+  return map;
+});
+
+function legalBadgeStyle(status: string): Record<string, string> {
+  const color = legalDictColors.value[status] || LEGAL_FALLBACK_COLORS[status] || "#8a9188";
+  return {
+    background: `${color}1f`,
+    color,
+    borderColor: `${color}45`,
+  };
+}
 
 const allPageSelected = computed(
   () => items.value.length > 0 && items.value.every((item) => selectedIds.value.includes(item.id)),
@@ -546,6 +831,37 @@ const allPageSelected = computed(
 const somePageSelected = computed(
   () => !allPageSelected.value && items.value.some((item) => selectedIds.value.includes(item.id)),
 );
+// 已选中当前筛选条件下的全部案件（跨分页）
+const allListSelected = computed(
+  () => total.value > 0 && selectedIds.value.length >= total.value,
+);
+const selectAllLoading = ref(false);
+
+async function selectAllList() {
+  if (!total.value || selectAllLoading.value) return;
+  selectAllLoading.value = true;
+  try {
+    const data = await api.assetIds({
+      search: filters.search,
+      stage: filters.stage,
+      ip_type: filters.ip_type,
+      company: filters.company,
+      center: filters.center,
+      agency: filters.agency,
+      owner: filters.owner,
+      legal_status: filters.legal_status,
+      date_field: filters.date_range.length ? filters.date_field : "",
+      date_from: filters.date_range[0] || "",
+      date_to: filters.date_range[1] || "",
+    });
+    selectedIds.value = data.ids;
+    ElMessage.success(`已选中当前筛选下的全部 ${data.total} 件案件`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "获取列表失败");
+  } finally {
+    selectAllLoading.value = false;
+  }
+}
 
 function toggleSelect(id: number) {
   const index = selectedIds.value.indexOf(id);
@@ -600,16 +916,19 @@ const batchForm = reactive({
   action: "advance" as TransitionAction,
   target: "",
   ip_type: "",
+  legal_status: "",
   operator: "",
   note: "",
 });
 const batchNeedsStage = computed(() => batchForm.action === "set_stage");
+const batchNeedsStatus = computed(() => batchForm.action === "set_status");
 const batchStageChoices = computed(() => allStages.value);
 
 function openBatch(action: TransitionAction) {
   batchForm.action = action;
   batchForm.target = "";
   batchForm.ip_type = "";
+  batchForm.legal_status = "";
   batchForm.operator = currentOperator.value;
   batchForm.note = "";
   batchResult.value = null;
@@ -623,6 +942,10 @@ async function submitBatch() {
   }
   if (batchForm.action === "set_type" && !batchForm.ip_type) {
     ElMessage.warning("请选择目标类型");
+    return;
+  }
+  if (batchNeedsStatus.value && !batchForm.legal_status) {
+    ElMessage.warning("请选择目标法律状态");
     return;
   }
   if (!batchForm.operator.trim()) {
@@ -639,6 +962,7 @@ async function submitBatch() {
       action: batchForm.action,
       target: batchNeedsStage.value ? batchForm.target : "",
       ip_type: batchForm.action === "set_type" ? batchForm.ip_type : "",
+      legal_status: batchForm.legal_status || "",
       operator: batchForm.operator.trim(),
       note: batchForm.note.trim(),
       asset_ids: [...selectedIds.value],
@@ -689,9 +1013,17 @@ const hasFilters = computed(() =>
       filters.company ||
       filters.center ||
       filters.agency ||
-      filters.owner,
+      filters.owner ||
+      filters.legal_status ||
+      filters.date_range.length,
   ),
 );
+// 第二行高级筛选（法律状态 / 日期）：存在已生效值时保持展开，避免筛选条件被隐藏
+const advancedOpen = ref(false);
+const hasAdvancedFilters = computed(() =>
+  Boolean(filters.legal_status || filters.date_range.length),
+);
+const advancedVisible = computed(() => advancedOpen.value || hasAdvancedFilters.value);
 const activeCount = computed(
   () =>
     [
@@ -702,21 +1034,23 @@ const activeCount = computed(
       filters.center,
       filters.agency,
       filters.owner,
+      filters.legal_status,
+      filters.date_range.length ? filters.date_field : "",
     ].filter(Boolean).length,
 );
 
-/** 公司级联筛选：达利悬停展开申请中心二级（AT/GB/KN），其它公司一级直选 */
-const DARLI_CENTERS = ["AT", "GB", "KN"];
+/** 公司级联筛选：有二级公司的公司展开子公司，其它公司一级直选 */
 const companyOptions = computed(() =>
-  options.companies.map((item) =>
-    item === "达利"
+  options.companies.map((item) => {
+    const children = settingsStore.companyChildren[item] ?? [];
+    return children.length
       ? {
           value: item,
           label: item,
-          children: DARLI_CENTERS.map((center) => ({ value: center, label: center })),
+          children: children.map((center) => ({ value: center, label: center })),
         }
-      : { value: item, label: item },
-  ),
+      : { value: item, label: item };
+  }),
 );
 const companyCascade = ref<string[]>([]);
 const companyCascaderRef = ref<{
@@ -729,8 +1063,9 @@ function onCompanyChange(value: string[] | null) {
   filters.company = value?.[0] ?? "";
   filters.center = value && value.length > 1 ? value[1] : "";
   search();
-  // 叶子节点（达峪/誉依/具体中心）选中后收起；父级「达利」保持展开以便继续浏览申请中心
-  const isLeaf = !(filters.company === "达利" && !filters.center);
+  // 有二级公司的父级保持展开以便继续浏览，其余叶子节点选中后收起
+  const hasChildren = (settingsStore.companyChildren[filters.company] ?? []).length > 0;
+  const isLeaf = !(hasChildren && !filters.center);
   if (isLeaf) {
     if (companyCascaderRef.value?.close) {
       companyCascaderRef.value.close();
@@ -751,6 +1086,10 @@ async function load() {
       center: filters.center,
       agency: filters.agency,
       owner: filters.owner,
+      legal_status: filters.legal_status,
+      date_field: filters.date_range.length ? filters.date_field : "",
+      date_from: filters.date_range[0] || "",
+      date_to: filters.date_range[1] || "",
       page: page.value,
       page_size: pageSize,
     });
@@ -780,8 +1119,12 @@ function reset() {
   filters.center = "";
   filters.agency = "";
   filters.owner = "";
+  filters.legal_status = "";
+  filters.date_field = "filed_on";
+  filters.date_range = [];
   companyCascade.value = [];
   page.value = 1;
+  advancedOpen.value = false;
   load();
 }
 
@@ -804,9 +1147,16 @@ function handleRowCommand(command: string, item: AssetBrief) {
     open(item.id);
   } else if (command === "edit") {
     openAndEdit(item.id);
+  } else if (command === "overdue") {
+    overdueTarget.value = item;
   } else if (command === "delete") {
     remove(item);
   }
+}
+
+async function onOverdueSubmitted() {
+  overdueTarget.value = null;
+  await load();
 }
 
 async function remove(item: AssetBrief) {
@@ -904,6 +1254,45 @@ const exportFields = ref<Record<string, boolean>>({});
 const exportAiPrompt = ref("");
 const exportUseAi = ref(false);
 
+/** 局部导出：仅导出勾选案件的纯 Excel 表格 */
+const selExportOpen = ref(false);
+const selExportLoading = ref(false);
+const selExportFields = ref<Record<string, boolean>>({});
+
+const selExportCount = computed(
+  () => EXPORT_FIELDS.filter((field) => selExportFields.value[field.key]).length,
+);
+
+function openSelectionExport() {
+  if (!selectedIds.value.length) return;
+  for (const field of EXPORT_FIELDS) selExportFields.value[field.key] = true;
+  selExportOpen.value = true;
+}
+
+function toggleSelExportFields(value: boolean) {
+  for (const field of EXPORT_FIELDS) selExportFields.value[field.key] = value;
+}
+
+async function confirmSelectionExport() {
+  if (!selExportCount.value) {
+    ElMessage.warning("请至少选择一个导出字段");
+    return;
+  }
+  selExportLoading.value = true;
+  try {
+    await api.exportSelection(
+      [...selectedIds.value],
+      EXPORT_FIELDS.filter((field) => selExportFields.value[field.key]).map((f) => f.key),
+    );
+    selExportOpen.value = false;
+    ElMessage.success(`已导出 ${selectedIds.value.length} 件案件的 Excel 表格`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "局部导出失败");
+  } finally {
+    selExportLoading.value = false;
+  }
+}
+
 function openExport() {
   for (const field of EXPORT_FIELDS) exportFields.value[field.key] = true;
   exportOpen.value = true;
@@ -933,6 +1322,10 @@ async function confirmExport() {
       center: filters.center,
       owner: filters.owner,
       agency: filters.agency,
+      legal_status: filters.legal_status,
+      date_field: filters.date_range.length ? filters.date_field : "",
+      date_from: filters.date_range[0] || "",
+      date_to: filters.date_range[1] || "",
       use_ai: exportUseAi.value,
       ai_prompt: exportAiPrompt.value.trim(),
     });
@@ -951,19 +1344,31 @@ async function confirmExport() {
   }
 }
 
-/** 公司列显示：达利附带申请中心，如「达利（AT）」 */
+/** 公司列显示：有二级公司的附带申请中心，如「达利（AT）」 */
 function displayCompany(item: { company: string; center: string }): string {
-  if (!item.company) return "—";
-  if (item.company === "达利" && item.center) return `达利（${item.center}）`;
+  if (!item.company) return "–";
+  if (item.center && (settingsStore.companyChildren[item.company] ?? []).includes(item.center)) {
+    return `${item.company}（${item.center}）`;
+  }
   return item.company;
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let syncingFromRoute = false;
 
-// 选择分类后立即查询
+// 选择分类后立即查询（法律状态与日期范围/类型同样即时生效）
 watch(
-  () => [filters.stage, filters.ip_type, filters.company, filters.agency, filters.owner],
+  () => [
+    filters.stage,
+    filters.ip_type,
+    filters.company,
+    filters.agency,
+    filters.owner,
+    filters.legal_status,
+    filters.date_field,
+    filters.date_range[0],
+    filters.date_range[1],
+  ],
   () => {
     if (!syncingFromRoute) search();
   },
@@ -1144,6 +1549,11 @@ watch(
   width: 100%;
 }
 
+.batch-form .field-static.empty-dash {
+  justify-content: center;
+  color: var(--empty-dash);
+}
+
 .batch-form .field-static {
   min-height: 34px;
   display: flex;
@@ -1224,6 +1634,7 @@ watch(
 
 .head-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1258,8 +1669,9 @@ watch(
 }
 
 .filter-row :deep(.el-input__inner:not(:placeholder-shown)),
-.filter-row :deep(.el-select__placeholder:not(.is-transparent)) {
-  color: #343a35;
+.filter-row :deep(.el-select__placeholder:not(.is-transparent)),
+.filter-row :deep(.el-select__selected-item) {
+  color: #383e39;
   font-weight: 600;
 }
 
@@ -1279,6 +1691,18 @@ watch(
   color: #52667f;
 }
 
+/* 法律状态徽标：6px 圆角方形（区别于状态胶囊），浅底深字 + 同色系细描边 */
+.legal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .type-badge.tone-sage {
   background: #d3ebda;
   color: #3d6b50;
@@ -1296,26 +1720,97 @@ watch(
 
 .filter-row {
   display: flex;
+  /* 第一行固定单行：基础筛选 + 更多筛选按钮 + 重置/批量处理 */
   flex-wrap: nowrap;
   align-items: center;
   gap: 9px;
 }
 
 .filter-search {
-  flex: 2 1 180px;
-  min-width: 176px;
-  max-width: 300px;
+  flex: 2 1 178px;
+  min-width: 178px;
 }
 
-.filter-company {
-  width: 148px;
-}
-
+/* 行内下拉默认弹性宽度（排在固定宽度规则之前，便于后者覆盖） */
 .filter-row :deep(.el-select) {
   flex: 1 1 96px;
   width: auto;
   min-width: 92px;
   max-width: 150px;
+}
+
+/* 第一行下拉弹性伸缩：最小宽度保证占位符完整显示，剩余空间均匀拉伸填满整行 */
+.filter-row :deep(.el-select.filter-sel-sm) {
+  flex: 1 1 96px;
+  min-width: 96px;
+  max-width: none;
+}
+
+.filter-row :deep(.el-select.filter-sel-md) {
+  flex: 1 1 124px;
+  min-width: 124px;
+  max-width: none;
+}
+
+.filter-row :deep(.filter-company) {
+  flex: 1 1 96px;
+  min-width: 96px;
+  max-width: none;
+}
+
+/* 第二行高级筛选保持自适应：法律状态与日期范围按剩余空间伸缩，不设固定宽度 */
+.filter-row-advanced :deep(.el-select) {
+  flex: 1 1 140px;
+  min-width: 140px;
+  max-width: none;
+}
+
+.filter-row-advanced :deep(.filter-date-range) {
+  flex: 3 1 260px;
+  max-width: none;
+}
+
+/* 「更多筛选」按钮：无边框纯图标，小尺寸不占位；有生效中的高级筛选时主色高亮 */
+.filter-more {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.filter-more:hover {
+  background: var(--surface-soft, #f1f2ed);
+}
+
+.filter-more .more-icon {
+  transition: transform 0.16s ease;
+}
+
+.filter-more.is-open .more-icon {
+  transform: rotate(90deg);
+}
+
+.filter-more.is-active {
+  color: var(--primary);
+}
+
+/* 第二行高级筛选：默认折叠，点击「更多筛选」展开；重置按钮固定在行尾 */
+.filter-row-advanced {
+  margin-top: 9px;
+}
+
+.filter-row-advanced .filter-reset-advanced {
+  margin-left: auto;
+  flex: 0 0 auto;
 }
 
 .filter-row .btn {
@@ -1372,79 +1867,132 @@ watch(
 
 .table-wrap {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
 }
 
 .data-table {
   width: 100%;
-  min-width: 1000px;
-  table-layout: fixed;
+  /* 内容自适应布局：列宽随内容撑开，除「知识产权名称」外任何字段都不允许出现省略号 */
+  table-layout: auto;
   border-collapse: collapse;
-  font-size: var(--fs-base);
+  font-size: 13.5px;
+}
+
+.col-check {
+  width: 40px;
+}
+
+.col-index {
+  width: 52px;
 }
 
 .col-name {
-  width: 186px;
+  width: 200px;
 }
 
+/* 以下列宽均为「最小宽度」：内容更长时列会自动加宽，保证完整显示 */
 .col-no {
-  width: 144px;
-}
-
-.col-inventor {
-  width: 68px;
+  width: 150px;
 }
 
 .col-type {
-  width: 116px;
+  width: 96px;
 }
 
-.col-stage {
-  width: 92px;
+.col-first-inventor {
+  width: 84px;
+}
+
+.col-inventor {
+  width: 84px;
 }
 
 .col-company {
-  width: 94px;
-}
-
-.col-agency {
-  width: 102px;
-}
-
-.col-owner {
-  width: 104px;
-}
-
-.col-date {
   width: 92px;
 }
 
+.col-agency {
+  width: 100px;
+}
+
+.col-stage {
+  width: 96px;
+}
+
+.col-owner {
+  width: 84px;
+}
+
+.col-date {
+  width: 96px;
+}
+
+/* 法律状态列：官方口径胶囊标签，与「案件阶段」同级展示 */
+.col-legal {
+  width: 104px;
+}
+
 .col-fee {
-  width: 70px;
+  width: 88px;
+}
+
+.col-fee-item {
+  width: 92px;
+}
+
+.col-review {
+  width: 84px;
+}
+
+.col-note {
+  width: 116px;
 }
 
 .col-op {
-  width: 50px;
+  width: 52px;
 }
 
 .data-table th {
-  padding: 10px 8px;
+  padding: 10px 13px;
   border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
   color: var(--muted-strong);
   font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.2px;
-  text-align: left;
+  text-align: center;
+  vertical-align: middle;
   white-space: nowrap;
 }
 
 .data-table td {
-  padding: 14px 8px;
+  padding: 14px 13px;
   border-bottom: 1px solid var(--line);
   color: var(--ink-2);
   vertical-align: middle;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 序号列：表头与内容均水平居中；其余表头居中、内容靠左；空值「—」占位符居中 */
+.data-table th.index-col,
+.data-table td.index-col {
+  text-align: center;
+}
+
+/* 空值「—」占位符水平居中 */
+.data-table td.empty-val {
+  color: var(--empty-dash);
+  text-align: center;
+}
+
+.data-table td.inventor-col .cell-wrap.empty-val,
+.data-table td.note-col .cell-wrap.empty-val {
+  color: var(--empty-dash);
+  text-align: center;
 }
 
 /* 申请类型与发明人之间多留一点空隙，避免徽标贴住下一列 */
@@ -1459,6 +2007,40 @@ watch(
 .data-table th.owner-col,
 .data-table td.owner-col {
   padding-right: 3px;
+}
+
+/* 「发明人 / 备注」是长文本列：允许换行完整展示，避免列宽过大导致整表横向滚动。
+   宽度由 .cell-wrap 的 min/max 约束：列不会塌缩成一字宽，也不会被长内容无限撑宽 */
+.data-table td.inventor-col,
+.data-table td.note-col {
+  white-space: normal;
+}
+
+/* 发明人以空格分隔，换行只发生在人名之间，人名本身不断开 */
+.data-table td.inventor-col .cell-wrap {
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+
+.cell-wrap {
+  display: block;
+  min-width: 150px;
+  max-width: 230px;
+  overflow-wrap: break-word;
+}
+
+/* 备注列：整体收窄（约 2 个字符），字号小一号（12px） */
+.data-table td.note-col .cell-wrap {
+  min-width: 120px;
+  max-width: 170px;
+  font-size: var(--fs-xs);
+}
+
+/* 专利号列：明确禁用省略号，列宽由 auto 布局随内容撑开完整显示 */
+.data-table th.patent-col,
+.data-table td.patent-col {
+  text-overflow: clip;
+  white-space: nowrap;
 }
 
 .data-table td.mono {
@@ -1485,11 +2067,14 @@ watch(
 }
 
 .case-name {
+  /* 与其他列同字号（13.5px），以加粗与深灰区分，避免视觉上「大一号」；
+     深灰取 #383e39：比 ink-2 深一档，但仍与近黑 ink 区分 */
   display: block;
-  font-size: var(--fs-base);
-  font-weight: 600;
-  color: var(--ink);
+  max-width: 174px;
   overflow: hidden;
+  font-size: inherit;
+  font-weight: 600;
+  color: #383e39;
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: color 0.14s ease;
@@ -1520,13 +2105,13 @@ watch(
 
 .export-tip {
   margin: 0 0 14px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.7;
-  color: var(--ink-2, #4c554d);
+  color: var(--ink-2);
 }
 
 .export-tip strong {
-  color: var(--ink, #1d211e);
+  color: var(--ink);
 }
 
 .export-mode {
@@ -1535,8 +2120,8 @@ watch(
 
 .export-mode > label {
   display: block;
-  font-size: 12px;
-  color: #8b9388;
+  font-size: var(--fs-xs);
+  color: var(--muted-strong);
   margin-bottom: 6px;
 }
 
@@ -1550,26 +2135,33 @@ watch(
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  border: 1px solid #e3e8de;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 10px 12px;
   cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .mode-item:hover {
-  border-color: var(--primary, #5a9e6f);
+  border-color: var(--primary);
+}
+
+.mode-item:focus-within {
+  box-shadow: var(--focus-ring);
 }
 
 .mode-item.active {
-  border-color: var(--primary, #5a9e6f);
-  background: var(--primary-soft, #f2f7ef);
-  box-shadow: 0 0 0 1px var(--primary, #5a9e6f) inset;
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 1px var(--primary) inset;
 }
 
 .mode-item input {
   margin-top: 3px;
-  accent-color: var(--primary, #5a9e6f);
+  accent-color: var(--primary);
 }
 
 .mode-text {
@@ -1579,14 +2171,14 @@ watch(
 }
 
 .mode-title {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  color: #1d211e;
+  color: var(--ink);
 }
 
 .mode-desc {
-  font-size: 12px;
-  color: #8b9388;
+  font-size: var(--fs-xs);
+  color: var(--muted-strong);
   line-height: 1.4;
 }
 
@@ -1596,8 +2188,8 @@ watch(
 
 .export-ai label {
   display: block;
-  font-size: 12px;
-  color: #8b9388;
+  font-size: var(--fs-xs);
+  color: var(--muted-strong);
   margin-bottom: 6px;
 }
 
@@ -1610,8 +2202,8 @@ watch(
 
 .export-count {
   margin-left: auto;
-  font-size: 12px;
-  color: #8b9388;
+  font-size: var(--fs-xs);
+  color: var(--muted-strong);
 }
 
 .export-grid {
@@ -1620,8 +2212,8 @@ watch(
   gap: 6px 14px;
   max-height: 260px;
   overflow-y: auto;
-  border: 1px solid #e3e8de;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
 }
 
@@ -1629,13 +2221,13 @@ watch(
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .export-item input {
-  accent-color: #2e5b45;
+  accent-color: var(--primary);
 }
 
 .dialog-footer {
@@ -1669,7 +2261,7 @@ watch(
 }
 
 .pager-link:disabled {
-  color: #c3c7bf;
+  color: var(--muted);
   cursor: not-allowed;
 }
 
@@ -1694,11 +2286,14 @@ watch(
   font-size: var(--fs-xs);
   text-align: center;
   outline: none;
-  transition: border-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .page-input:focus {
   border-color: var(--primary);
+  box-shadow: var(--focus-ring);
 }
 
 .page-input::-webkit-outer-spin-button,
@@ -1707,10 +2302,36 @@ watch(
   -webkit-appearance: none;
 }
 
-.empty {
-  padding: 30px 0;
+/* 空态 / 加载态：脱离表格行，按可视宽度水平居中，灰色弱化 */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 200px;
+  padding: 40px 16px;
   color: var(--muted-strong);
+  font-size: var(--fs-sm);
   text-align: center;
+}
+
+.empty-state svg {
+  flex: 0 0 auto;
+}
+
+.index-col {
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table td.placeholder-col {
+  color: var(--empty-dash);
+  text-align: center;
+}
+
+.note-col {
+  color: var(--ink-2);
 }
 
 .op-col {
@@ -1718,10 +2339,30 @@ watch(
   text-align: center;
 }
 
+/* 操作列固定在右侧，横向滚动时不动；背景跟随行状态，避免透底 */
 .data-table th.op-col,
-.data-table th.agency-col,
-.data-table td.agency-col {
-  text-align: center;
+.data-table td.op-col {
+  position: sticky;
+  right: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+  overflow: visible;
+  text-overflow: clip;
+  background: var(--surface);
+  box-shadow: -1px 0 0 var(--line);
+}
+.data-table thead th.op-col {
+  z-index: 3;
+  background: var(--surface-soft);
+}
+.data-table tbody td.op-col {
+  z-index: 2;
+}
+.data-table tbody tr.row:hover td.op-col {
+  background: var(--surface-soft);
+}
+.data-table tbody tr.row.selected td.op-col {
+  background: var(--primary-soft);
 }
 
 .fee-amount {
@@ -1760,38 +2401,83 @@ watch(
 }
 
 .row-btn.danger:hover:not(:disabled) {
-  background: rgba(180, 84, 74, 0.08);
-  border-color: #f2d7d3;
-  color: #b4544a;
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--red-ink);
 }
 
 .row-btn.dots {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 8px;
-  color: var(--ink-2);
+  color: var(--muted-strong);
 }
 
-.row-btn.dots .dot {
-  width: 3.5px;
-  height: 3.5px;
-  border-radius: 50%;
-  background: currentColor;
+/* 用矢量 more 图标画三个等距圆点，避免 3.5px 像素点渲染成不圆/不齐 */
+.row-btn.dots svg {
+  display: block;
+  flex: none;
 }
 
-.row-btn.dots:hover {
-  border-color: transparent;
-  background: transparent;
+.row-btn.dots:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--surface-soft);
   color: var(--ink);
 }
 
 .row-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.5;
   cursor: not-allowed;
+}
+
+@media (max-width: 1100px) {
+  .head-actions {
+    flex-wrap: wrap;
+  }
+
+  .filter-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .filter-search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .filter-tail {
+    margin-left: 0;
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .filter-row :deep(.el-select),
+  .filter-row :deep(.el-select.filter-sel-sm),
+  .filter-row :deep(.el-select.filter-sel-md),
+  .filter-row :deep(.filter-company),
+  .filter-row-advanced :deep(.el-select),
+  .filter-row-advanced :deep(.filter-date-range) {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .mode-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .export-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .table-foot {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }
 </style>
 
@@ -1830,6 +2516,18 @@ watch(
   background: var(--surface);
   border-color: var(--line);
   border-width: 1px;
+}
+
+/* 行操作下拉去掉小箭头（小啾啾） */
+.row-menu-popper.el-popper .el-popper__arrow,
+.row-menu-popper.el-popper .el-popper__arrow::before {
+  display: none !important;
+}
+
+.row-menu-popper.el-popper {
+  border-color: var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(31, 45, 35, 0.12);
 }
 
 .row-menu-popper .el-dropdown-menu__item {

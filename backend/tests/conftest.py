@@ -36,7 +36,7 @@ def client():
     with SessionLocal() as session:
         user = User(
             username="pytest_admin",
-            password_hash="unused",
+            password_hash=auth_service.hash_password("PytestAdmin#1"),
             display_name="测试管理员",
             role="admin",
             active=True,

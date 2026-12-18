@@ -84,8 +84,10 @@
           {{ hasActiveFilters ? "没有匹配的案件" : "暂无案件数据" }}
         </div>
 
-        <table v-else class="flow-table">
+        <div v-else class="flow-table-wrap">
+        <table class="flow-table">
           <colgroup>
+            <col style="width: 52px" />
             <col style="width: 250px" />
             <col />
             <col style="width: 100px" />
@@ -95,6 +97,7 @@
           </colgroup>
           <thead>
             <tr>
+              <th class="index-col">序号</th>
               <th>案件</th>
               <th>流程轨迹</th>
               <th>法律状态</th>
@@ -104,7 +107,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in paginatedItems" :key="item.__wf_id">
+            <tr v-for="(item, rowIndex) in paginatedItems" :key="item.__wf_id">
+              <td class="index-col">{{ (page - 1) * pageSize + rowIndex + 1 }}</td>
               <td class="case-cell">
                 <router-link
                   class="case-name"
@@ -145,7 +149,10 @@
               <td>
                 <span
                   class="due-text"
-                  :class="{ urgent: isUrgent(item.due_on) }"
+                  :class="{
+                    urgent: isUrgent(item.due_on),
+                    'empty-dash': !item.due_on,
+                  }"
                 >
                   {{ formatDate(item.due_on) }}
                 </span>
@@ -205,6 +212,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
 
         <!-- 分页 -->
         <div v-if="totalPages > 1" class="pagination">
@@ -290,12 +298,12 @@
           </div>
           <template v-if="form.action === 'advance'">
             <div class="field">
-              <label>截止日期</label>
+              <label>下一截止日期</label>
               <el-date-picker
                 v-model="form.due_on"
                 type="date"
                 value-format="YYYY-MM-DD"
-                placeholder="选填"
+                placeholder="选填，推进后同步到案件"
                 style="width: 100%"
               />
             </div>
@@ -395,6 +403,7 @@ const ACTION_TITLES: Record<TransitionAction, string> = {
   back: "回退到上一阶段",
   set_stage: "指定流程阶段",
   set_type: "指定申请类型",
+  set_status: "仅修改法律状态",
   close: "归档结案",
   reopen: "重新激活",
 };
@@ -408,7 +417,7 @@ const closedItems = ref<AssetBrief[]>([]);
 const loading = ref(true);
 const loadError = ref(false);
 
-const isAdmin = computed(() => session.isAdmin);
+const isAdmin = computed(() => session.can("workflow_ops"));
 const policy = computed(() => settingsStore.workflowPolicy);
 
 const DEFAULT_OPERATOR = "工作台管理员";
@@ -583,7 +592,7 @@ function trackNodeClass(currentStage: string, nodeStage: string, isClosed: boole
     // 归档案件：活动阶段与「已受理」都已完成，末尾结案结果高亮虚线
     return nodeStage === currentStage ? "current closed" : "done";
   }
-  // 进行中案件：「已受理」「已结案」占位节点不在活动阶段链中，灰色未完成
+  // 进行中案件：不在活动阶段链中的占位节点（如「已结案」）灰色未完成
   const ai = activeStages.value.indexOf(nodeStage);
   if (ai < 0) return "future";
   const ci = activeStages.value.indexOf(currentStage);
@@ -689,8 +698,9 @@ const dialogTip = computed(() => {
     back: "退回到流程的上一阶段，已产生的流转记录会保留。",
     set_stage: "直接改到所选进行中阶段，不经过中间环节；归档终态请使用「归档结案」。",
     set_type: "只更新申请类型，不改变流程阶段与法律状态。",
-    close: "归入归档阶段，法律状态按阶段映射自动同步。",
-    reopen: "重新放回进行中流程，法律状态按目标阶段映射自动同步。",
+    set_status: "法律状态已与阶段解耦：请在案件详情页推进弹窗或编辑表单中按官方口径修改。",
+    close: "归入归档阶段，法律状态默认按阶段建议值带出，可在详情页单独修改。",
+    reopen: "重新放回进行中流程，法律状态默认按目标阶段建议值带出，可在详情页单独修改。",
   };
   return tips[form.action];
 });
@@ -704,7 +714,7 @@ const closeStatusHint = computed(() => {
 
 function openTransition(action: TransitionAction, ids: number[]) {
   if (!isAdmin.value) {
-    ElMessage.warning("当前操作员没有流程管理权限");
+    ElMessage.warning("当前账号未开放流程推进功能");
     return;
   }
   if (!ids.length) return;
@@ -776,17 +786,20 @@ onMounted(async () => {
   gap: 10px;
 }
 
-/* 筛选卡与列表卡贴合为一张整卡：去掉页间距，中缝仅保留一条分割线 */
+/* 筛选卡与列表卡无缝贴合为一张整卡：去掉中缝横线并收缩上下间距 */
 .card:has(.filter-block) {
   border-bottom: none;
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
-  padding-bottom: 16px;
+  padding-bottom: 8px;
+  box-shadow: none;
 }
 .card:has(.filter-block) + .card {
   margin-top: -20px;
+  border-top: none;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+  padding-top: 6px;
 }
 
 /* ===== 筛选区（全部一行） ===== */
@@ -797,21 +810,24 @@ onMounted(async () => {
 }
 .filter-row {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
 .filter-row > :deep(.el-input) {
-  flex: 0 0 auto;
-  width: 240px;
+  flex: 0 1 240px;
+  width: auto;
+  min-width: 200px;
 }
 .filter-row > :deep(.el-select) {
-  flex: 0 0 auto;
-  width: 160px;
+  flex: 0 1 160px;
+  width: auto;
+  min-width: 140px;
 }
 .filter-row > :deep(.el-cascader) {
-  flex: 0 0 auto;
-  width: 180px;
+  flex: 0 1 180px;
+  width: auto;
+  min-width: 160px;
 }
 .filter-tail {
   display: flex;
@@ -820,7 +836,7 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 .filter-reset {
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .filter-hint {
   margin: 0;
@@ -839,20 +855,30 @@ onMounted(async () => {
   gap: 12px;
   min-height: 120px;
   border: 1px dashed var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   color: var(--muted-strong);
   font-size: var(--fs-sm);
 }
 .empty-state {
-  padding: 48px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  padding: 40px 0;
   color: var(--muted-strong);
   font-size: var(--fs-sm);
   text-align: center;
 }
 
 /* ===== 表格 ===== */
+.flow-table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
 .flow-table {
   width: 100%;
+  min-width: 960px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
@@ -862,7 +888,7 @@ onMounted(async () => {
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
   color: var(--muted-strong);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
@@ -879,11 +905,19 @@ onMounted(async () => {
 }
 .flow-table tbody td {
   padding: 12px 14px;
-  border-bottom: 1px solid #eef0ea;
+  border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 .flow-table tbody tr:last-child td {
   border-bottom: 0;
+}
+
+/* 序号列：表头与内容均水平居中 */
+.flow-table thead th.index-col,
+.flow-table tbody td.index-col {
+  text-align: center;
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 案件信息 */
@@ -908,7 +942,7 @@ onMounted(async () => {
   align-items: center;
   margin-top: 4px;
   color: var(--muted-strong);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .case-no {
   overflow: hidden;
@@ -918,7 +952,7 @@ onMounted(async () => {
 .case-type {
   flex: 0 0 auto;
   padding: 1px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface-soft);
   color: var(--ink-2);
 }
@@ -943,10 +977,10 @@ onMounted(async () => {
   padding: 1px 8px;
   height: 22px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--muted-strong);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   line-height: 20px;
   white-space: nowrap;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
@@ -956,7 +990,7 @@ onMounted(async () => {
   width: 9px;
   height: 1px;
   margin: 0 1px;
-  background: #d0d6cc;
+  background: var(--line);
   position: relative;
 }
 .track-arrow::after {
@@ -966,16 +1000,16 @@ onMounted(async () => {
   top: -3px;
   width: 0;
   height: 0;
-  border-left: 4px solid #d0d6cc;
+  border-left: 4px solid var(--line);
   border-top: 3px solid transparent;
   border-bottom: 3px solid transparent;
 }
 
 /* 轨迹节点状态 */
 .track-node.done {
-  border-color: #cde2ca;
-  background: #f2f8ee;
-  color: var(--primary);
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--green-ink);
 }
 .track-node.current {
   border-color: var(--primary);
@@ -1003,6 +1037,12 @@ onMounted(async () => {
 .due-text.urgent {
   color: var(--red-ink);
 }
+.due-text.empty-dash {
+  display: block;
+  color: var(--empty-dash);
+  font-weight: 400;
+  text-align: center;
+}
 
 /* 操作列：保持 table-cell 布局以对齐行分割线，内部用 flex 容器对齐按钮 */
 td.op-col {
@@ -1022,7 +1062,7 @@ td.op-col {
   border: 0;
   background: transparent;
   color: var(--muted-strong);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   text-decoration: none;
@@ -1054,7 +1094,7 @@ td.op-col {
   border-radius: 999px;
   background: var(--surface-soft);
   color: var(--muted-strong);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   user-select: none;
 }
@@ -1081,7 +1121,7 @@ td.op-col {
   padding-top: 14px;
   border-top: 1px solid var(--line);
   color: var(--muted-strong);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .page-btn {
   min-width: 28px;
@@ -1091,7 +1131,7 @@ td.op-col {
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .page-btn:hover:not(:disabled):not(.active) {
@@ -1123,7 +1163,7 @@ td.op-col {
 }
 .page-total {
   margin-left: 12px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* ===== 对话框 ===== */
@@ -1209,12 +1249,28 @@ td.op-col {
   color: var(--green-ink);
 }
 .result-line.warn {
-  background: #fbf3e2;
+  background: var(--amber);
   color: var(--amber-ink);
 }
 .result-line.bad {
   background: var(--red);
   color: var(--red-ink);
+}
+
+@media (max-width: 900px) {
+  .head-actions {
+    flex-wrap: wrap;
+  }
+
+  .filter-tail {
+    margin-left: 0;
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+
+  .field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>
 
@@ -1242,7 +1298,7 @@ td.op-col {
   color: var(--primary);
 }
 .wf-dropdown .el-dropdown-menu__item.is-disabled {
-  color: #b7bcb4;
+  color: var(--muted);
 }
 .wf-dropdown .el-dropdown-menu__item--divided {
   margin-top: 4px;
