@@ -32,6 +32,10 @@ class User(Base):
     dingtalk_nick: Mapped[str] = mapped_column(
         String(64), nullable=False, default="", server_default=""
     )
+    # 钉钉手机号：群机器人推送提醒时用于 @负责人
+    dingtalk_mobile: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_login_ip: Mapped[str] = mapped_column(
         String(64), nullable=False, default="", server_default=""

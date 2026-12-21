@@ -67,6 +67,7 @@
           @edit="onEdit"
           @delete="onDelete"
           @page="store.setPage"
+          @page-size="store.setPageSize"
         />
       </div>
       <div class="layout-detail">

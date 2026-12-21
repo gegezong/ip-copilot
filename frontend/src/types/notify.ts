@@ -26,6 +26,10 @@ export interface NotifyPolicy {
   deadline_days: number;
   include_overdue: boolean;
   review_enabled: boolean;
+  alarm_enabled: boolean;
+  alarm_days_before: number;
+  alarm_time: string;
+  alarm_at_assignee: boolean;
 }
 
 export interface NotifyEventPreview {

@@ -52,6 +52,33 @@
       <el-form-item label="备注">
         <el-input v-model="form.note" type="textarea" :rows="2" placeholder="补充说明（可选）" />
       </el-form-item>
+      <el-form-item label="到期提醒">
+        <div class="alarm-box">
+          <el-select v-model="alarmMode" :disabled="!form.due_on" style="width: 160px">
+            <el-option label="跟随系统默认" value="default" />
+            <el-option label="开启（自定义）" value="on" />
+            <el-option label="关闭" value="off" />
+          </el-select>
+          <template v-if="alarmMode === 'on'">
+            <el-select v-model="form.reminder_days_before" style="width: 120px">
+              <el-option label="当天" :value="0" />
+              <el-option label="提前 1 天" :value="1" />
+              <el-option label="提前 3 天" :value="3" />
+              <el-option label="提前 7 天" :value="7" />
+            </el-select>
+            <el-time-select
+              v-model="form.reminder_time"
+              start="00:00"
+              step="00:30"
+              end="23:30"
+              style="width: 110px"
+            />
+          </template>
+          <span class="alarm-hint" :class="{ warn: alarmMode === 'on' && !form.due_on }">
+            {{ alarmHint }}
+          </span>
+        </div>
+      </el-form-item>
     </el-form>
     <template #footer>
       <button class="btn" type="button" @click="$emit('close')">取消</button>
@@ -63,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import type { TodoDetail, TodoPatch, TodoPriority, TodoTag } from "@/types/todo";
 
 const props = defineProps<{
@@ -85,6 +112,8 @@ const form = reactive<{
   due_on: string | null;
   tags: string[];
   note: string;
+  reminder_days_before: number;
+  reminder_time: string;
 }>({
   title: "",
   assignee: "",
@@ -93,6 +122,18 @@ const form = reactive<{
   due_on: null,
   tags: [],
   note: "",
+  reminder_days_before: 0,
+  reminder_time: "09:00",
+});
+
+type AlarmMode = "default" | "on" | "off";
+const alarmMode = ref<AlarmMode>("default");
+
+const alarmHint = computed(() => {
+  if (!form.due_on) return "设置内部截止日后才可配置提醒";
+  if (alarmMode.value === "default") return "按通知设置中的默认规则提醒";
+  if (alarmMode.value === "off") return "不再按指定时刻提醒";
+  return "到点在群里推送一条「到期提醒」，只推一次";
 });
 
 const assetText = computed(() => {
@@ -113,13 +154,16 @@ watch(
     form.due_on = d.due_on;
     form.tags = [...d.tags];
     form.note = d.note;
+    form.reminder_days_before = d.reminder_days_before ?? 0;
+    form.reminder_time = d.reminder_time || "09:00";
+    alarmMode.value = d.reminder_enabled === true ? "on" : d.reminder_enabled === false ? "off" : "default";
   },
 );
 
 function submit() {
   const title = form.title.trim();
   if (!title) return;
-  emit("submit", {
+  const payload: TodoPatch = {
     title,
     assignee: form.assignee.trim(),
     external_owner: form.external_owner.trim(),
@@ -127,7 +171,13 @@ function submit() {
     due_on: form.due_on ?? null,
     tags: [...form.tags],
     note: form.note.trim(),
-  });
+    reminder_enabled: alarmMode.value === "on" ? true : alarmMode.value === "off" ? false : null,
+  };
+  if (alarmMode.value === "on") {
+    payload.reminder_days_before = form.reminder_days_before;
+    payload.reminder_time = form.reminder_time || "09:00";
+  }
+  emit("submit", payload);
 }
 </script>
 
@@ -144,6 +194,22 @@ function submit() {
 .form-row :deep(.el-select),
 .form-row :deep(.el-date-editor) {
   width: 100% !important;
+}
+.alarm-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.alarm-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+}
+.alarm-hint.warn {
+  color: var(--red-ink);
 }
 .asset-text {
   width: 100%;

@@ -45,10 +45,16 @@ class DingTalkBot:
         text = message.body
         if message.link_url:
             text = f"{text}\n\n[{message.link_text}]({message.link_url})"
+        # @手机号要求正文中出现对应文本才会真正在消息里圈人
+        mobiles = [m.strip() for m in (message.at_mobiles or []) if m.strip()]
+        if mobiles:
+            text = f"{text}\n\n{' '.join(f'@{m}' for m in mobiles)}"
         payload = {
             "msgtype": "markdown",
             "markdown": {"title": message.title, "text": f"### {message.title}\n{text[:MAX_CHARS]}"},
         }
+        if mobiles:
+            payload["at"] = {"atMobiles": mobiles, "isAtAll": False}
         data = post_json(self._signed_url(), payload)
         code = data.get("errcode")
         if code == 0:

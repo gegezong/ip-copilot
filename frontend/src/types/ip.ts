@@ -421,6 +421,7 @@ export interface TeamMember {
   active_sessions: number;
   dingtalk_bound: boolean;
   dingtalk_nick: string;
+  dingtalk_mobile: string;
   temp_password_expires_at: string | null;
   /** 仅新增成员响应返回一次：系统生成的一次性临时密码 */
   temp_password?: string;
@@ -564,6 +565,7 @@ export interface TeamMemberInput {
   username?: string;
   password?: string;
   email: string;
+  dingtalk_mobile?: string;
   role?: string;
   system_role: SystemRole;
   roles: string[];

@@ -14,11 +14,18 @@ class TodoCreate(BaseModel):
     due_on: date | None = None
     tags: list[str] = Field(default_factory=list)
     note: str = Field(default="", max_length=512)
+    # 到期闹钟：None=跟随系统默认；开启时可指定提前天数与具体时刻
+    reminder_enabled: bool | None = None
+    reminder_days_before: int | None = Field(default=None, ge=0, le=90)
+    reminder_time: str | None = Field(
+        default=None, pattern=r"^$|^([01]\d|2[0-3]):[0-5]\d$"
+    )
 
 
 ALLOWED_PATCH = {
     "status", "starred", "priority", "due_on", "assignee", "external_owner",
     "title", "note", "tags",
+    "reminder_enabled", "reminder_days_before", "reminder_time",
 }
 TASK_STATUSES = "^(待处理|处理中|待复核|稍后处理|已完成|已取消)$"
 
@@ -33,6 +40,12 @@ class TodoPatch(BaseModel):
     title: str | None = Field(default=None, max_length=128)
     note: str | None = Field(default=None, max_length=512)
     tags: list[str] | None = None
+    # 到期闹钟覆盖：None=跟随系统默认
+    reminder_enabled: bool | None = None
+    reminder_days_before: int | None = Field(default=None, ge=0, le=90)
+    reminder_time: str | None = Field(
+        default=None, pattern=r"^$|^([01]\d|2[0-3]):[0-5]\d$"
+    )
 
     def changed_fields(self) -> dict:
         return self.model_dump(exclude_unset=True)

@@ -157,6 +157,11 @@ export const useTodosStore = defineStore("todos", {
       this.page = page;
       await this.load();
     },
+    async setPageSize(pageSize: number) {
+      this.pageSize = pageSize;
+      this.page = 1;
+      await this.load();
+    },
     async resetFilters() {
       this.keyword = "";
       this.filters = { source_type: "", tag: "", due_range: "", asset_id: undefined };

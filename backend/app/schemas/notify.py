@@ -20,3 +20,8 @@ class NotifyPolicy(BaseModel):
     deadline_days: int = Field(default=7, ge=0, le=90)
     include_overdue: bool = True
     review_enabled: bool = True
+    # --- 到期闹钟提醒（系统默认规则） ---
+    alarm_enabled: bool = True
+    alarm_days_before: int = Field(default=0, ge=0, le=90)
+    alarm_time: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    alarm_at_assignee: bool = True

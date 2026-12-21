@@ -127,7 +127,13 @@
               :value="item"
             />
           </el-select>
-          <el-select v-model="filters.date_field" class="filter-date-field" placeholder="选择日期类型" clearable>
+          <el-select
+            v-model="filters.date_field"
+            class="filter-date-field"
+            placeholder="选择日期类型"
+            clearable
+            @change="onDateFieldChange"
+          >
             <el-option label="受理日期" value="filed_on" />
             <el-option label="授权日期" value="granted_on" />
             <el-option label="缴费日期" value="fee_due" />
@@ -138,10 +144,21 @@
             type="daterange"
             value-format="YYYY-MM-DD"
             range-separator="→"
-            start-placeholder="起始日期"
-            end-placeholder="截止日期"
+            :start-placeholder="filters.date_field ? '起始日期' : '请先选择日期类型'"
+            :end-placeholder="filters.date_field ? '截止日期' : '请先选择日期类型'"
+            :disabled="!filters.date_field"
             unlink-panels
             clearable
+          />
+          <TableViewToolbar
+            v-model:group-by="groupBy"
+            v-model:sort-rules="sortRules"
+            v-model:filter-state="viewFilter"
+            :group-fields="ASSET_GROUP_FIELDS"
+            :sort-fields="ASSET_SORT_FIELDS"
+            :filter-fields="ASSET_FILTER_FIELDS"
+            :value-options="assetFilterOptions"
+            @clear-all="reset"
           />
           <button
             v-if="hasFilters && advancedVisible"
@@ -155,7 +172,7 @@
         </div>
 
         <p v-if="hasFilters" class="filter-hint">
-          已筛选 {{ activeCount }} 项 · 共 {{ total }} 件
+          已应用 {{ activeCount }} 个筛选条件 · 匹配 {{ total }} 件案件
         </p>
       </div>
 
@@ -292,12 +309,22 @@
             </tr>
           </thead>
           <tbody>
-            <tr
-              v-for="(item, rowIndex) in items"
-              :key="item.id"
-              class="row"
-              :class="{ selected: selectedIds.includes(item.id) }"
-            >
+            <template v-for="group in displayGroups" :key="group.key || 'all'">
+              <tr v-if="groupBy" class="group-row">
+                <td :colspan="columnCount">
+                  <span class="group-chip">
+                    <AppIcon name="list" :size="13" />
+                    <span class="group-name">{{ group.label }}</span>
+                    <span class="group-count">{{ group.items.length }} 件</span>
+                  </span>
+                </td>
+              </tr>
+              <tr
+                v-for="item in group.items"
+                :key="item.id"
+                class="row"
+                :class="{ selected: selectedIds.includes(item.id) }"
+              >
               <td v-if="selectMode" class="check-col">
                 <input
                   type="checkbox"
@@ -307,7 +334,7 @@
                   @change="toggleSelect(item.id)"
                 />
               </td>
-              <td class="index-col">{{ (page - 1) * pageSize + rowIndex + 1 }}</td>
+              <td class="index-col">{{ rowIndexById.get(item.id) }}</td>
               <td class="name-col">
                 <button class="case-link" type="button" @click="open(item.id)">
                   <el-tooltip
@@ -421,6 +448,7 @@
                 </el-dropdown>
               </td>
             </tr>
+            </template>
           </tbody>
         </table>
         <div v-if="loading" class="empty-state" role="status">
@@ -433,33 +461,15 @@
       </div>
 
       <div class="table-foot">
-        <span class="muted">按案件编号倒序 · 共 {{ total }} 件</span>
-        <div class="pager">
-          <button class="pager-link" :disabled="page <= 1" type="button" @click="go(page - 1)">
-            <AppIcon name="chevron-left" :size="13" />
-            上一页
-          </button>
-          <span class="pager-jump">
-            <input
-              v-model="pageInput"
-              class="page-input"
-              inputmode="numeric"
-              type="text"
-              @keydown.enter.prevent="jumpToPage"
-              @blur="jumpToPage"
-            />
-            / {{ totalPages }}
-          </span>
-          <button
-            class="pager-link"
-            :disabled="page >= totalPages"
-            type="button"
-            @click="go(page + 1)"
-          >
-            下一页
-            <AppIcon name="chevron-right" :size="13" />
-          </button>
-        </div>
+        <span class="muted">{{ footSummary }} · 共 {{ total }} 件</span>
+        <TablePager
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          :page-size-options="pageSizeOptions"
+          @page-change="go"
+          @size-change="onPageSizeChange"
+        />
       </div>
     </section>
 
@@ -708,13 +718,26 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
+import TablePager from "@/components/TablePager.vue";
 import AssetOverdueDialog from "@/components/AssetOverdueDialog.vue";
 import StatusTag from "@/components/StatusTag.vue";
+import TableViewToolbar from "@/components/TableViewToolbar.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import { useSessionStore } from "@/stores/session";
 import type { AssetBrief, BatchTransitionResult, TransitionAction } from "@/types/ip";
 import { formatDate, formatInventors, formatMoney } from "@/utils/format";
+import {
+  effectiveConditions,
+  emptyViewFilter,
+  parseViewFilter,
+  parseSortRules,
+  serializeSortRules,
+  serializeViewFilter,
+  type FilterFieldDef,
+  type SortFieldDef,
+  type SortRule,
+} from "@/utils/viewFilter";
 
 const route = useRoute();
 const router = useRouter();
@@ -730,9 +753,21 @@ const filters = reactive({
   agency: "",
   owner: "",
   legal_status: "",
-  date_field: "filed_on",
+  date_field: "",
   date_range: [] as string[],
 });
+function onDateFieldChange(value: string) {
+  if (!value) filters.date_range = [];
+}
+/** 未选择日期类型时不施加日期条件，避免隐式按受理日期过滤 */
+function dateFilterParams() {
+  const active = Boolean(filters.date_field && filters.date_range.length);
+  return {
+    date_field: active ? filters.date_field : "",
+    date_from: active ? filters.date_range[0] || "" : "",
+    date_to: active ? filters.date_range[1] || "" : "",
+  };
+}
 // 与后端约定：筛选「已归档（全部）」时匹配所有归档终态
 const ARCHIVED_STAGE_FILTER = "__closed__";
 const options = reactive({
@@ -758,7 +793,107 @@ function measureNameOverflow() {
 }
 const total = ref(0);
 const page = ref(1);
-const pageSize = 10;
+const pageSizeOptions = [10, 20, 50, 100];
+const savedPageSize = Number(localStorage.getItem("ipc_assets_page_size"));
+const pageSize = ref(
+  pageSizeOptions.includes(savedPageSize) ? savedPageSize : 10,
+);
+
+// ---------------------------------------------------------------------------
+// 分组 / 排序（视图设置，随 localStorage 保留，不影响筛选口径）
+// ---------------------------------------------------------------------------
+const ASSET_GROUP_FIELDS = [
+  { value: "company", label: "公司" },
+  { value: "owner", label: "负责人" },
+  { value: "ip_type", label: "申请类型" },
+  { value: "stage", label: "案件阶段" },
+  { value: "legal_status", label: "法律状态" },
+  { value: "agency", label: "代理公司" },
+];
+const ASSET_SORT_FIELDS: SortFieldDef[] = [
+  { value: "case_no", label: "专利号", kind: "text" },
+  { value: "name", label: "知识产权名称", kind: "text" },
+  { value: "filed_on", label: "申请日期", kind: "date" },
+  { value: "granted_on", label: "授权日期", kind: "date" },
+  { value: "grant_no", label: "授权号", kind: "text" },
+  { value: "stage", label: "案件阶段", kind: "option" },
+  { value: "legal_status", label: "法律状态", kind: "option" },
+  { value: "ip_type", label: "申请类型", kind: "option" },
+];
+const GROUP_FIELDS_LABELS = new Map(ASSET_GROUP_FIELDS.map((f) => [f.value, f.label]));
+
+const ASSET_FILTER_FIELDS: FilterFieldDef[] = [
+  { value: "name", label: "案件名称" },
+  { value: "case_no", label: "案件编号" },
+  { value: "ip_type", label: "申请类型" },
+  { value: "stage", label: "案件阶段" },
+  { value: "legal_status", label: "法律状态" },
+  { value: "company", label: "公司" },
+  { value: "agency", label: "代理公司" },
+  { value: "owner", label: "负责人" },
+  { value: "first_inventor", label: "第一发明人" },
+  { value: "application_no", label: "申请号" },
+  { value: "grant_no", label: "授权号" },
+  { value: "filed_on", label: "申请日期", kind: "date" },
+  { value: "granted_on", label: "授权日期", kind: "date" },
+  { value: "due_on", label: "下一截止日期", kind: "date" },
+  { value: "note", label: "备注" },
+];
+const assetFilterOptions = computed<Record<string, string[]>>(() => ({
+  ip_type: options.types,
+  stage: options.stages,
+  company: options.companies,
+  agency: options.agencies,
+  owner: options.owners,
+  legal_status: (settingsStore.settings?.dicts.legal_status ?? []).map((d) => d.name),
+}));
+const viewFilter = ref(parseViewFilter(localStorage.getItem("ipc_assets_view_filter")));
+
+const savedGroupBy = localStorage.getItem("ipc_assets_group_by") || "";
+const groupBy = ref(
+  ASSET_GROUP_FIELDS.some((f) => f.value === savedGroupBy) ? savedGroupBy : "",
+);
+const savedSortRules = parseSortRules(localStorage.getItem("ipc_assets_sort_rules"));
+const sortRules = ref<SortRule[]>(
+  savedSortRules.length
+    ? savedSortRules.filter((r) => ASSET_SORT_FIELDS.some((f) => f.value === r.field))
+    : (() => {
+        const legacy = localStorage.getItem("ipc_assets_sort_key") || "";
+        return ASSET_SORT_FIELDS.some((f) => f.value === legacy)
+          ? [{ field: legacy, dir: localStorage.getItem("ipc_assets_sort_dir") === "asc" ? "asc" : "desc" }]
+          : [];
+      })(),
+);
+const sortKey = ref(sortRules.value[0]?.field ?? "");
+const sortDir = ref<"asc" | "desc">(sortRules.value[0]?.dir ?? "desc");
+
+// 分组只影响当前展示，不需重新请求；排序走服务端，需重查并回到第一页
+watch(groupBy, (value) => {
+  localStorage.setItem("ipc_assets_group_by", value);
+});
+watch(
+  sortRules,
+  (rules) => {
+    const valid = rules.filter((r) => Boolean(r.field));
+    sortKey.value = valid[0]?.field ?? "";
+    sortDir.value = valid[0]?.dir ?? "desc";
+    localStorage.setItem("ipc_assets_sort_rules", serializeSortRules(valid));
+    localStorage.setItem("ipc_assets_sort_key", sortKey.value);
+    localStorage.setItem("ipc_assets_sort_dir", sortDir.value);
+    page.value = 1;
+    load();
+  },
+  { deep: true },
+);
+watch(
+  viewFilter,
+  (value) => {
+    localStorage.setItem("ipc_assets_view_filter", serializeViewFilter(value));
+    page.value = 1;
+    load();
+  },
+  { deep: true },
+);
 const loading = ref(false);
 const deletingId = ref<number | null>(null);
 
@@ -850,9 +985,8 @@ async function selectAllList() {
       agency: filters.agency,
       owner: filters.owner,
       legal_status: filters.legal_status,
-      date_field: filters.date_range.length ? filters.date_field : "",
-      date_from: filters.date_range[0] || "",
-      date_to: filters.date_range[1] || "",
+      ...dateFilterParams(),
+      conditions: serializeViewFilter(viewFilter.value),
     });
     selectedIds.value = data.ids;
     ElMessage.success(`已选中当前筛选下的全部 ${data.total} 件案件`);
@@ -988,23 +1122,51 @@ const TYPE_TONES: Record<string, string> = {
 function typeTone(type: string) {
   return TYPE_TONES[type] ?? "tone-mist";
 }
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
-const pageInput = ref("1");
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 
-watch(page, (value) => {
-  pageInput.value = String(value);
+/** 按分组字段把当前页案件分桶；未开启分组时返回单一组 */
+const displayGroups = computed(() => {
+  if (!groupBy.value) {
+    return [{ key: "", label: "", items: items.value }];
+  }
+  const buckets = new Map<string, typeof items.value>();
+  for (const item of items.value) {
+    const raw = String(
+      (item as unknown as Record<string, unknown>)[groupBy.value] ?? "",
+    ).trim();
+    const key = raw || "未填写";
+    const list = buckets.get(key);
+    if (list) list.push(item);
+    else buckets.set(key, [item]);
+  }
+  return [...buckets.entries()].map(([key, list]) => ({ key, label: key, items: list }));
 });
 
-function jumpToPage() {
-  const raw = Number(pageInput.value);
-  if (!Number.isFinite(raw)) {
-    pageInput.value = String(page.value);
-    return;
+/** 展示序号：跨分组连续编号（本页内），保证与分页序号一致 */
+const rowIndexById = computed(() => {
+  const out = new Map<number, number>();
+  let index = (page.value - 1) * pageSize.value;
+  for (const group of displayGroups.value) {
+    for (const item of group.items) {
+      out.set(item.id, ++index);
+    }
   }
-  const target = Math.min(totalPages.value, Math.max(1, Math.floor(raw)));
-  pageInput.value = String(target);
-  if (target !== page.value) go(target);
-}
+  return out;
+});
+
+const sortFieldLabel = computed(
+  () => ASSET_SORT_FIELDS.find((f) => f.value === sortKey.value)?.label || "",
+);
+const footSummary = computed(() => {
+  if (groupBy.value) {
+    return `按${GROUP_FIELDS_LABELS.get(groupBy.value)}分组`;
+  }
+  if (sortFieldLabel.value) {
+    return `按${sortFieldLabel.value}${sortDir.value === "asc" ? "升序" : "降序"}`;
+  }
+  return "按申请日期倒序";
+});
+
 const hasFilters = computed(() =>
   Boolean(
     filters.search ||
@@ -1015,13 +1177,20 @@ const hasFilters = computed(() =>
       filters.agency ||
       filters.owner ||
       filters.legal_status ||
-      filters.date_range.length,
+      (filters.date_field && filters.date_range.length) ||
+      effectiveConditions(viewFilter.value).length,
   ),
 );
 // 第二行高级筛选（法律状态 / 日期）：存在已生效值时保持展开，避免筛选条件被隐藏
 const advancedOpen = ref(false);
 const hasAdvancedFilters = computed(() =>
-  Boolean(filters.legal_status || filters.date_range.length),
+  Boolean(
+    filters.legal_status ||
+      (filters.date_field && filters.date_range.length) ||
+      groupBy.value ||
+      sortKey.value ||
+      effectiveConditions(viewFilter.value).length,
+  ),
 );
 const advancedVisible = computed(() => advancedOpen.value || hasAdvancedFilters.value);
 const activeCount = computed(
@@ -1035,8 +1204,8 @@ const activeCount = computed(
       filters.agency,
       filters.owner,
       filters.legal_status,
-      filters.date_range.length ? filters.date_field : "",
-    ].filter(Boolean).length,
+      filters.date_field && filters.date_range.length ? filters.date_field : "",
+    ].filter(Boolean).length + effectiveConditions(viewFilter.value).length,
 );
 
 /** 公司级联筛选：有二级公司的公司展开子公司，其它公司一级直选 */
@@ -1075,7 +1244,9 @@ function onCompanyChange(value: string[] | null) {
   }
 }
 
+let loadSeq = 0;
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   try {
     const data = await api.assets({
@@ -1087,12 +1258,15 @@ async function load() {
       agency: filters.agency,
       owner: filters.owner,
       legal_status: filters.legal_status,
-      date_field: filters.date_range.length ? filters.date_field : "",
-      date_from: filters.date_range[0] || "",
-      date_to: filters.date_range[1] || "",
+      ...dateFilterParams(),
       page: page.value,
-      page_size: pageSize,
+      page_size: pageSize.value,
+      order_by: sortKey.value,
+      order_dir: sortDir.value,
+      sort_rules: serializeSortRules(sortRules.value),
+      conditions: serializeViewFilter(viewFilter.value),
     });
+    if (seq !== loadSeq) return;
     items.value = data.items;
     total.value = data.total;
     options.stages = data.filters.stages;
@@ -1100,9 +1274,15 @@ async function load() {
     options.companies = data.filters.companies;
     options.agencies = data.filters.agencies;
     options.owners = data.filters.owners;
+  } catch (error) {
+    if (seq === loadSeq) {
+      ElMessage.error(error instanceof Error ? error.message : "获取列表失败，请重试");
+    }
   } finally {
-    loading.value = false;
-    void nextTick(measureNameOverflow);
+    if (seq === loadSeq) {
+      loading.value = false;
+      void nextTick(measureNameOverflow);
+    }
   }
 }
 
@@ -1112,6 +1292,9 @@ function search() {
 }
 
 function reset() {
+  // 同步清空期间抑制每个筛选字段的即时查询，避免带着旧条件发出多次请求并发生竞态覆盖
+  syncingFromRoute = true;
+  clearTimeout(searchTimer);
   filters.search = "";
   filters.stage = "";
   filters.ip_type = "";
@@ -1120,17 +1303,25 @@ function reset() {
   filters.agency = "";
   filters.owner = "";
   filters.legal_status = "";
-  filters.date_field = "filed_on";
+  filters.date_field = "";
   filters.date_range = [];
   companyCascade.value = [];
+  viewFilter.value = emptyViewFilter();
   page.value = 1;
   advancedOpen.value = false;
+  syncingFromRoute = false;
   load();
 }
 
 function go(next: number) {
   if (next < 1 || next > totalPages.value) return;
   page.value = next;
+  load();
+}
+
+function onPageSizeChange() {
+  localStorage.setItem("ipc_assets_page_size", String(pageSize.value));
+  page.value = 1;
   load();
 }
 
@@ -1323,9 +1514,7 @@ async function confirmExport() {
       owner: filters.owner,
       agency: filters.agency,
       legal_status: filters.legal_status,
-      date_field: filters.date_range.length ? filters.date_field : "",
-      date_from: filters.date_range[0] || "",
-      date_to: filters.date_range[1] || "",
+      ...dateFilterParams(),
       use_ai: exportUseAi.value,
       ai_prompt: exportAiPrompt.value.trim(),
     });
@@ -1644,6 +1833,7 @@ watch(
 }
 
 .filter-block {
+  --filter-placeholder: #8b928a;
   margin: 0 0 16px;
 }
 
@@ -1664,7 +1854,7 @@ watch(
 
 .filter-row :deep(.el-input__inner::placeholder),
 .filter-row :deep(.el-select__placeholder.is-transparent) {
-  color: #8b928a;
+  color: var(--filter-placeholder);
   font-weight: 400;
 }
 
@@ -1770,14 +1960,41 @@ watch(
   max-width: none;
 }
 
+.filter-row-advanced :deep(.filter-date-range.is-disabled.el-range-editor.el-input__wrapper) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px #dfe2d9 inset !important;
+  cursor: default;
+}
+
+/* 禁用态不出现灰色方块底色，两个输入框与外框同为干净白底；
+   提示文字与「选择日期类型」占位符保持同字号（13px）、同色（--filter-placeholder）与同字重 */
+.filter-row-advanced :deep(.filter-date-range.is-disabled .el-range-input) {
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--filter-placeholder);
+  cursor: default;
+}
+
+.filter-row-advanced :deep(.filter-date-range.is-disabled .el-range-input::placeholder) {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--filter-placeholder);
+  opacity: 1;
+}
+
+.filter-row-advanced :deep(.filter-date-range.is-disabled .el-range-separator) {
+  color: var(--muted-strong);
+}
+
 /* 「更多筛选」按钮：无边框纯图标，小尺寸不占位；有生效中的高级筛选时主色高亮 */
 .filter-more {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 34px;
+  width: 32px;
+  height: var(--control-h);
   padding: 0;
   border: none;
   border-radius: var(--radius-sm, 8px);
@@ -2235,71 +2452,37 @@ watch(
   gap: 10px;
 }
 
-.pager {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+/* 多维表格视图工具条：独立留白，与前置快捷筛选区分 */
+.filter-row-advanced .view-toolbar {
+  margin-left: auto;
 }
 
-.pager-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 4px 6px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  cursor: pointer;
-  transition: color 0.14s ease, background 0.14s ease;
-}
-
-.pager-link:hover:not(:disabled) {
+.group-row td {
+  padding: 6px 10px !important;
   background: var(--surface-soft);
-  color: var(--primary);
 }
 
-.pager-link:disabled {
-  color: var(--muted);
-  cursor: not-allowed;
-}
-
-.pager-jump {
+.group-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-}
-
-.page-input {
-  width: 42px;
-  height: 26px;
-  padding: 0 4px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
+  gap: 6px;
   color: var(--ink-2);
-  font-family: inherit;
   font-size: var(--fs-xs);
-  text-align: center;
-  outline: none;
-  transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+  font-weight: 600;
 }
 
-.page-input:focus {
-  border-color: var(--primary);
-  box-shadow: var(--focus-ring);
+.group-chip :deep(.app-icon),
+.group-chip svg {
+  color: var(--muted-strong);
 }
 
-.page-input::-webkit-outer-spin-button,
-.page-input::-webkit-inner-spin-button {
-  margin: 0;
-  -webkit-appearance: none;
+.group-count {
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
 }
 
 /* 空态 / 加载态：脱离表格行，按可视宽度水平居中，灰色弱化 */

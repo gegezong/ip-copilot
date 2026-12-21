@@ -207,7 +207,7 @@
           <span v-if="session.can('deadline_manage')">操作</span>
         </div>
         <div
-          v-for="item in allItems"
+          v-for="item in pagedListItems"
           :key="item.id"
           class="list-table-row"
           :class="{ 'is-done': item.status === '已完成' }"
@@ -256,7 +256,17 @@
             </el-dropdown>
           </span>
         </div>
-        <div v-if="!allItems.length" class="empty">当前筛选下没有期限</div>
+        <div v-if="!pagedListItems.length" class="empty">当前筛选下没有期限</div>
+      </div>
+      <div v-if="allItems.length" class="list-pager">
+        <span>显示 {{ pagedListItems.length }} / {{ allItems.length }} 条</span>
+        <TablePager
+          :page="listPage"
+          :page-size="listPageSize"
+          :total="allItems.length"
+          @page-change="onListPageChange"
+          @size-change="onListPageSizeChange"
+        />
       </div>
     </section>
 
@@ -365,6 +375,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
+import TablePager from "@/components/TablePager.vue";
 import DeadlineHandleDialog from "@/components/DeadlineHandleDialog.vue";
 import { api } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
@@ -474,6 +485,29 @@ const allItems = computed(() => {
     ? items.filter((item) => item.kind === kindFilter.value)
     : items;
 });
+const listPageSizeOptions = [10, 20, 50, 100];
+const savedListPageSize = Number(localStorage.getItem("ipc_deadlines_page_size"));
+const listPageSize = ref(listPageSizeOptions.includes(savedListPageSize) ? savedListPageSize : 10);
+const listPage = ref(1);
+const listTotalPages = computed(() => Math.max(1, Math.ceil(allItems.value.length / listPageSize.value)));
+const pagedListItems = computed(() => {
+  const start = (listPage.value - 1) * listPageSize.value;
+  return allItems.value.slice(start, start + listPageSize.value);
+});
+function onListPageChange(next: number) {
+  listPage.value = Math.min(listTotalPages.value, Math.max(1, next));
+}
+function onListPageSizeChange(size: number) {
+  listPageSize.value = size;
+  localStorage.setItem("ipc_deadlines_page_size", String(size));
+  listPage.value = 1;
+}
+watch(listTotalPages, (value) => {
+  if (listPage.value > value) listPage.value = value;
+});
+watch([scope, kindFilter], () => {
+  listPage.value = 1;
+});
 const visibleItems = computed(() => {
   const items = allItems.value;
   const filtered = selectedDay.value
@@ -530,7 +564,7 @@ function openCreateDialog() {
   form.asset_id = null;
   form.title = "";
   form.kind = "内部节点";
-  form.due_on = "";
+  form.due_on = view.value === "calendar" ? selectedDay.value : "";
   form.status = "待处理";
   form.amount = 0;
   form.note = "";
@@ -1299,6 +1333,20 @@ onMounted(() => {
   }
 }
 
+.list-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .empty {
   padding: 26px 0;
   color: var(--muted-strong);
@@ -1347,6 +1395,7 @@ onMounted(() => {
 
 .dialog-footer {
   display: flex;
+  justify-content: flex-end;
   gap: 10px;
 }
 

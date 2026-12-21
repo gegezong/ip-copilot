@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -521,6 +521,12 @@ def ensure_overdue_asset_todos(session: Session, *, operator: str = "system") ->
     """
     today = date.today()
     closed_stages = set(settings_service.CLOSED_STAGES)
+    cleanup = settings_service.get_overdue_cleanup(session)
+    cleanup_cutoff = (
+        settings_service.overdue_cutoff(cleanup, today)
+        if cleanup["enabled"] and cleanup["include_todos"]
+        else None
+    )
     assets = session.scalars(
         select(IpAsset).where(
             IpAsset.due_on.is_not(None),
@@ -530,6 +536,9 @@ def ensure_overdue_asset_todos(session: Session, *, operator: str = "system") ->
     result = {"created": 0, "skipped": 0}
     for asset in assets:
         if asset.stage in closed_stages or (asset.overdue_action or "") == "已处理":
+            continue
+        # 已超出自动清理窗口的案件不再重新生成逾期待办，避免「清了又建」
+        if cleanup_cutoff is not None and asset.due_on <= cleanup_cutoff:
             continue
         dedupe_key = f"overdue:{asset.id}:{asset.due_on.isoformat()}"
         existing = _find_task_by_dedupe(session, dedupe_key)
@@ -878,6 +887,9 @@ def create_manual_todo(session: Session, payload: dict, *, operator: str = "") -
         source_type="manual",
         tags=json.dumps(payload.get("tags") or [], ensure_ascii=False),
         note=str(payload.get("note") or "").strip(),
+        reminder_enabled=payload.get("reminder_enabled"),
+        reminder_days_before=payload.get("reminder_days_before"),
+        reminder_time=str(payload.get("reminder_time") or ""),
         created_at=utcnow(),
         updated_at=utcnow(),
     )
@@ -925,6 +937,13 @@ def patch_todo(session: Session, todo_id: int, payload: dict, *, operator: str =
         task.note = str(payload["note"] or "").strip()
     if "tags" in payload:
         task.tags = json.dumps(payload["tags"] or [], ensure_ascii=False)
+    if "reminder_enabled" in payload:
+        # None 表示清除任务级覆盖、回到系统默认
+        task.reminder_enabled = payload["reminder_enabled"]
+    if "reminder_days_before" in payload:
+        task.reminder_days_before = payload["reminder_days_before"]
+    if "reminder_time" in payload:
+        task.reminder_time = str(payload["reminder_time"] or "")
     task.updated_at = utcnow()
     session.commit()
     return _todo_item(session, task)
@@ -1057,6 +1076,9 @@ def _todo_item(session: Session, task: Task, asset: IpAsset | None = None) -> di
         "starred": bool(task.starred),
         "tags": _parse_list_str(task.tags),
         "note": task.note,
+        "reminder_enabled": task.reminder_enabled,
+        "reminder_days_before": task.reminder_days_before,
+        "reminder_time": task.reminder_time or "",
         "checklist": checklist,
         "checklist_checked": checked,
         "manual_override": bool(task.manual_override),

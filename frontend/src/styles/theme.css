@@ -56,6 +56,8 @@
   --radius-sm: 8px;
   --radius-input: 9px;
   --radius-pill: 999px;
+  /* 全站单行表单控件统一高度：筛选行、弹层、工具栏不出现高低错落 */
+  --control-h: 38px;
   /* 4px 栅格间距阶梯 */
   --space-1: 4px;
   --space-2: 8px;
@@ -444,13 +446,22 @@ th.empty-dash {
   line-height: 1.6;
 }
 
-/* Element Plus 统一外观 */
+/* Element Plus 统一外观：所有单行控件同高同圆角同描边 */
 .el-select__wrapper,
-.el-input__wrapper {
-  min-height: 38px;
+.el-input__wrapper,
+.el-range-editor.el-input__wrapper {
+  height: var(--control-h);
+  min-height: var(--control-h);
   border-radius: var(--radius-input);
-  box-shadow: 0 0 0 1px var(--line) inset !important;
+  box-shadow: 0 0 0 1px #dfe2d9 inset !important;
   background: var(--surface);
+}
+
+.el-select__wrapper.is-small,
+.el-input__wrapper.is-small,
+.el-range-editor.el-input__wrapper.is-small {
+  height: var(--control-h);
+  min-height: var(--control-h);
 }
 
 .el-select__wrapper.is-focused,

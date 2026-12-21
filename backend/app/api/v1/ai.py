@@ -2,8 +2,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.schemas.ip import ConversationCreate, ConversationUpdate, MessageCreate
-from app.services import ai_service
+from app.schemas.ip import (
+    ConversationCreate,
+    ConversationUpdate,
+    FilterParseRequest,
+    MessageCreate,
+)
+from app.services import ai_service, view_filter_ai
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -57,4 +62,12 @@ async def send_message(
 ) -> dict:
     return await ai_service.send_message(
         db, conversation_id, payload.content, model=payload.model
+    )
+
+
+@router.post("/parse-filter")
+async def parse_filter(payload: FilterParseRequest) -> dict:
+    """把「告诉 AI 你想看到什么」解析为真实可用的筛选条件。"""
+    return await view_filter_ai.parse_query(
+        payload.text.strip(), payload.fields, payload.value_options
     )

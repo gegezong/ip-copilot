@@ -13,12 +13,16 @@ TIMEOUT = 5.0
 
 @dataclass
 class OutboundMessage:
-    """与渠道无关的消息体。body 使用 Markdown，适配器负责降级。"""
+    """与渠道无关的消息体。body 使用 Markdown，适配器负责降级。
+
+    at_mobiles：需要在群里 @ 的手机号列表，仅钉钉渠道支持，其余渠道忽略。
+    """
 
     title: str
     body: str
     link_url: str = ""
     link_text: str = "打开工作台"
+    at_mobiles: list[str] = field(default_factory=list)
 
 
 @dataclass

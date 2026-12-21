@@ -13,23 +13,40 @@ from app.core.logging import logger, setup_logging
 from app.db.session import SessionLocal
 from datetime import date
 
-from app.services import audit_service, auth_service, notify_service, permission_service, todo_service
+from app.services import (
+    audit_service,
+    auth_service,
+    notify_service,
+    overdue_cleanup_service,
+    permission_service,
+    todo_service,
+)
 
 
 async def _notify_loop() -> None:
-    """按策略定时扫描并推送提醒，并每日兜底补建期限待办。"""
+    """定时推送循环：每分钟轻扫到期闹钟，按策略间隔推送常规汇总，并每日兜底补建期限待办。"""
     last_scan_date: date | None = None
+    last_dispatch_at = 0.0
     while True:
-        interval = 30
         try:
             with SessionLocal() as db:
                 policy = notify_service.get_policy(db)
-                interval = max(5, int(policy.get("interval_minutes", 30)))
-                if policy.get("enabled") and policy.get("auto_dispatch"):
+                interval = max(60, int(policy.get("interval_minutes", 30)) * 60)
+                now = time.monotonic()
+                if (
+                    policy.get("enabled")
+                    and policy.get("auto_dispatch")
+                    and now - last_dispatch_at >= interval
+                ):
                     notify_service.dispatch(db)
+                    last_dispatch_at = now
+                # 到期闹钟按具体时刻精确触发，每分钟轻量扫描一次（内部有 ref_key 幂等去重）
+                notify_service.dispatch_alarm_reminders(db)
                 # 每日一次兜底扫描期限待办；按日期分桶，同一天只跑一次
                 today = date.today()
                 if last_scan_date != today:
+                    # 先清理逾期过久的未处理记录，避免当天生成的待办反复被清理又重建
+                    overdue_cleanup_service.run_if_due(db)
                     todo_service.scan_deadline_todos(db)
                     # 案件截止日已过且未处理的，自动生成逾期提醒待办
                     todo_service.ensure_overdue_asset_todos(db)
@@ -39,7 +56,7 @@ async def _notify_loop() -> None:
         except Exception:
             # 通知失败不能影响主服务，下一轮继续尝试
             logger.exception("定时推送失败，本轮跳过")
-        await asyncio.sleep(interval * 60)
+        await asyncio.sleep(60)
 
 
 @asynccontextmanager

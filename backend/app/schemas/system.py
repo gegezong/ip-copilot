@@ -32,6 +32,13 @@ class AnnualFeeRule(BaseModel):
     notify_email: str = Field(default="", max_length=128)
 
 
+class OverdueCleanupRule(BaseModel):
+    enabled: bool = False
+    overdue_days: int = Field(default=30, ge=1, le=365)
+    include_deadlines: bool = True
+    include_todos: bool = True
+
+
 class TemplateCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=256)

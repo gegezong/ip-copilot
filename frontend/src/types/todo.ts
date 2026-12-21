@@ -60,6 +60,10 @@ export interface TodoItem {
   starred: boolean;
   tags: string[];
   note: string;
+  /** 到期闹钟：null=跟随系统默认 */
+  reminder_enabled: boolean | null;
+  reminder_days_before: number | null;
+  reminder_time: string;
   checklist: string[];
   checklist_checked: boolean[];
   manual_override: boolean;
@@ -125,6 +129,9 @@ export interface TodoCreateInput {
   due_on?: string | null;
   tags?: string[];
   note?: string;
+  reminder_enabled?: boolean | null;
+  reminder_days_before?: number | null;
+  reminder_time?: string;
 }
 
 export interface TodoPatch {
@@ -137,6 +144,9 @@ export interface TodoPatch {
   title?: string;
   note?: string;
   tags?: string[];
+  reminder_enabled?: boolean | null;
+  reminder_days_before?: number | null;
+  reminder_time?: string;
 }
 
 export interface TodoBatchInput {

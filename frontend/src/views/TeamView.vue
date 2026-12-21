@@ -688,6 +688,15 @@
           <p class="invite-hint">用于接收期限与复核提醒（可选）</p>
         </div>
         <div class="invite-field">
+          <label>钉钉手机号</label>
+          <el-input
+            v-model="memberForm.dingtalk_mobile"
+            placeholder="钉钉注册手机号，如 13800000000"
+            maxlength="32"
+          />
+          <p class="invite-hint">到期提醒推送到钉钉群时按此手机号 @该成员（可选）</p>
+        </div>
+        <div class="invite-field">
           <label>系统角色</label>
           <el-select
             v-model="memberForm.system_role"
@@ -1267,6 +1276,7 @@ const memberForm = reactive({
   name: "",
   username: "",
   email: "",
+  dingtalk_mobile: "",
   system_role: "operator" as SystemRole,
   roles: [] as string[],
 });
@@ -1281,6 +1291,7 @@ function openMemberDialog(member?: TeamMember) {
   memberForm.name = member?.name ?? "";
   memberForm.username = member?.username ?? "";
   memberForm.email = member?.email ?? "";
+  memberForm.dingtalk_mobile = member?.dingtalk_mobile ?? "";
   memberForm.system_role = member?.system_role ?? "operator";
   memberForm.roles = member ? [...member.roles] : [];
   memberDialogVisible.value = true;
@@ -1490,6 +1501,7 @@ async function submitMember() {
       name: memberForm.name.trim(),
       username: memberForm.username.trim(),
       email: memberForm.email.trim(),
+      dingtalk_mobile: memberForm.dingtalk_mobile.trim(),
       system_role: memberForm.system_role,
       roles: memberForm.roles,
     };
@@ -1534,6 +1546,7 @@ async function toggleMember(member: TeamMember) {
     await api.updateMember(member.id, {
       name: member.name,
       email: member.email,
+      dingtalk_mobile: member.dingtalk_mobile ?? "",
       system_role: member.system_role,
       roles: member.roles,
       active: enabling,

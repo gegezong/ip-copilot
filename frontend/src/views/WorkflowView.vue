@@ -52,6 +52,20 @@
             />
           </el-select>
 
+          <TableViewToolbar
+            v-model:group-by="groupBy"
+            v-model:sort-rules="sortRules"
+            v-model:filter-state="viewFilter"
+            :group-fields="WF_GROUP_FIELDS"
+            :sort-fields="WF_SORT_FIELDS"
+            :filter-fields="WF_FILTER_FIELDS"
+            :value-options="wfFilterOptions"
+            v-model:search-text="searchText"
+            v-model:search-selected="searchSelected"
+            :search-fields="WF_SEARCH_FIELDS"
+            @clear-all="resetFilters"
+          />
+
           <div class="filter-tail">
             <button
               v-if="hasActiveFilters"
@@ -66,7 +80,7 @@
         </div>
 
         <p v-if="hasActiveFilters" class="filter-hint">
-          已筛选 {{ filteredItems.length }} 项 · 共 {{ totalItems }} 件
+          已应用 {{ activeCount }} 个筛选条件 · 匹配 {{ filteredItems.length }} 件案件
         </p>
       </div>
     </section>
@@ -107,8 +121,18 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(item, rowIndex) in paginatedItems" :key="item.__wf_id">
-              <td class="index-col">{{ (page - 1) * pageSize + rowIndex + 1 }}</td>
+            <template v-for="group in displayGroups" :key="group.key || 'all'">
+              <tr v-if="groupBy" class="group-row">
+                <td :colspan="7">
+                  <span class="group-chip">
+                    <AppIcon name="list" :size="13" />
+                    <span class="group-name">{{ group.label }}</span>
+                    <span class="group-count">{{ group.items.length }} 件</span>
+                  </span>
+                </td>
+              </tr>
+              <tr v-for="item in group.items" :key="item.__wf_id">
+                <td class="index-col">{{ rowIndexByKey.get(item.__wf_id) }}</td>
               <td class="case-cell">
                 <router-link
                   class="case-name"
@@ -210,41 +234,21 @@
                 </div>
               </td>
             </tr>
+            </template>
           </tbody>
         </table>
         </div>
 
         <!-- 分页 -->
-        <div v-if="totalPages > 1" class="pagination">
-          <button
-            class="page-btn link"
-            type="button"
-            :disabled="page === 1"
-            @click="page--"
-          >
-            上一页
-          </button>
-          <template v-for="p in displayPages" :key="p">
-            <button
-              v-if="p !== '...'"
-              class="page-btn"
-              type="button"
-              :class="{ active: p === page }"
-              @click="page = Number(p)"
-            >
-              {{ p }}
-            </button>
-            <span v-else class="page-ellipsis">…</span>
-          </template>
-          <button
-            class="page-btn link"
-            type="button"
-            :disabled="page === totalPages"
-            @click="page++"
-          >
-            下一页
-          </button>
-          <span class="page-total">共 {{ filteredItems.length }} 件</span>
+        <div v-if="sortedItems.length" class="pagination">
+          <span class="page-total">共 {{ sortedItems.length }} 件</span>
+          <TablePager
+            :page="page"
+            :page-size="pageSize"
+            :total="sortedItems.length"
+            @page-change="onPageChange"
+            @size-change="onPageSizeChange"
+          />
         </div>
       </div>
     </section>
@@ -375,7 +379,9 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
+import TablePager from "@/components/TablePager.vue";
 import StatusTag from "@/components/StatusTag.vue";
+import TableViewToolbar from "@/components/TableViewToolbar.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import { useSessionStore } from "@/stores/session";
@@ -386,6 +392,18 @@ import type {
   WorkflowPayload,
 } from "@/types/ip";
 import { formatDate, isUrgent } from "@/utils/format";
+import {
+  effectiveConditions,
+  emptyViewFilter,
+  matchViewFilter,
+  parseSortRules,
+  parseViewFilter,
+  serializeSortRules,
+  serializeViewFilter,
+  type FilterFieldDef,
+  type SortFieldDef,
+  type SortRule,
+} from "@/utils/viewFilter";
 
 /** 拍平后的案件条目，带流程轨迹元信息 */
 type Row = AssetBrief & {
@@ -506,32 +524,145 @@ const filters = reactive({
   legal_status: "",
 });
 
-const totalItems = computed(() => allRows.value.length);
+// ===== 分组 / 排序（本地视图设置，随 localStorage 保留） =====
+const WF_GROUP_FIELDS = [
+  { value: "__wf_stage", label: "案件阶段" },
+  { value: "legal_status", label: "法律状态" },
+  { value: "owner", label: "负责人" },
+];
+const WF_SORT_FIELDS: SortFieldDef[] = [
+  { value: "case_no", label: "专利号", kind: "text" },
+  { value: "name", label: "知识产权名称", kind: "text" },
+  { value: "filed_on", label: "申请日期", kind: "date" },
+  { value: "due_on", label: "截止日期", kind: "date" },
+  { value: "__wf_stage", label: "案件阶段", kind: "option" },
+  { value: "legal_status", label: "法律状态", kind: "option" },
+  { value: "ip_type", label: "申请类型", kind: "option" },
+  { value: "owner", label: "负责人", kind: "text" },
+];
+
+const WF_FILTER_FIELDS: FilterFieldDef[] = [
+  { value: "__wf_stage", label: "案件阶段" },
+  { value: "name", label: "案件名称" },
+  { value: "case_no", label: "案件编号" },
+  { value: "ip_type", label: "申请类型" },
+  { value: "legal_status", label: "法律状态" },
+  { value: "owner", label: "负责人" },
+  { value: "company", label: "公司" },
+  { value: "agency", label: "代理公司" },
+  { value: "filed_on", label: "申请日期", kind: "date" },
+  { value: "due_on", label: "下一截止日期", kind: "date" },
+];
+/** 新增「搜索」入口支持的字段范围（不改动已有快捷筛选） */
+const WF_SEARCH_FIELDS = [
+  { value: "name", label: "案件名称", icon: "text" },
+  { value: "case_no", label: "案件编号", icon: "hash" },
+  { value: "__wf_stage", label: "案件阶段", icon: "list" },
+  { value: "legal_status", label: "法律状态", icon: "checkbox" },
+  { value: "owner", label: "负责人", icon: "user" },
+  { value: "due_on", label: "下一截止日期", icon: "calendar" },
+  { value: "ip_type", label: "申请类型", icon: "tag" },
+];
+const searchText = ref("");
+const searchSelected = ref<string[]>(WF_SEARCH_FIELDS.map((f) => f.value));
+watch(searchText, () => {
+  page.value = 1;
+});
+
+const wfFilterOptions = computed<Record<string, string[]>>(() => ({
+  __wf_stage: activeStages.value.concat(closeStages.value),
+  ip_type: Array.from(new Set(allRows.value.map((r) => r.ip_type).filter(Boolean))),
+  legal_status: legalStatusDict.value,
+  owner: ownerOptions.value,
+  company: Array.from(new Set(allRows.value.map((r) => r.company).filter(Boolean))),
+  agency: Array.from(new Set(allRows.value.map((r) => r.agency).filter(Boolean))),
+}));
+const viewFilter = ref(parseViewFilter(localStorage.getItem("ipc_workflow_view_filter")));
+
+const savedGroupBy = localStorage.getItem("ipc_workflow_group_by") || "";
+const groupBy = ref(
+  WF_GROUP_FIELDS.some((f) => f.value === savedGroupBy) ? savedGroupBy : "",
+);
+const savedSortRules = parseSortRules(localStorage.getItem("ipc_workflow_sort_rules"));
+const sortRules = ref<SortRule[]>(
+  savedSortRules.length
+    ? savedSortRules.filter((r) => WF_SORT_FIELDS.some((f) => f.value === r.field))
+    : (() => {
+        const legacy = localStorage.getItem("ipc_workflow_sort_key") || "";
+        return WF_SORT_FIELDS.some((f) => f.value === legacy)
+          ? [{ field: legacy, dir: localStorage.getItem("ipc_workflow_sort_dir") === "asc" ? "asc" : "desc" }]
+          : [];
+      })(),
+);
+const sortKey = ref(sortRules.value[0]?.field ?? "");
+const sortDir = ref<"asc" | "desc">(sortRules.value[0]?.dir ?? "desc");
+
+watch(groupBy, (value) => {
+  localStorage.setItem("ipc_workflow_group_by", value);
+});
+watch(
+  sortRules,
+  (rules) => {
+    const valid = rules.filter((r) => Boolean(r.field));
+    sortKey.value = valid[0]?.field ?? "";
+    sortDir.value = valid[0]?.dir ?? "desc";
+    localStorage.setItem("ipc_workflow_sort_rules", serializeSortRules(valid));
+    localStorage.setItem("ipc_workflow_sort_key", sortKey.value);
+    localStorage.setItem("ipc_workflow_sort_dir", sortDir.value);
+    page.value = 1;
+  },
+  { deep: true },
+);
+watch(
+  viewFilter,
+  (value) => {
+    localStorage.setItem("ipc_workflow_view_filter", serializeViewFilter(value));
+    page.value = 1;
+  },
+  { deep: true },
+);
 
 const filteredItems = computed(() => {
   const text = filters.search.trim().toLowerCase();
+  const query = searchText.value.trim().toLowerCase();
+  const queryFields = query ? WF_SEARCH_FIELDS.filter((f) => searchSelected.value.includes(f.value)) : [];
   return allRows.value.filter((item) => {
     if (text) {
       const hay = [item.name, item.case_no, item.owner]
         .some((v) => (v || "").toLowerCase().includes(text));
       if (!hay) return false;
     }
+    if (query) {
+      const rec = item as unknown as Record<string, unknown>;
+      const hit = queryFields.some((f) => {
+        const v = rec[f.value];
+        return v != null && String(v).toLowerCase().includes(query);
+      });
+      if (!hit) return false;
+    }
     if (filters.stage && item.__wf_stage !== filters.stage) return false;
     if (filters.owner && item.owner !== filters.owner) return false;
     if (filters.legal_status && item.legal_status !== filters.legal_status) return false;
-    return true;
+    return matchViewFilter(item as unknown as Record<string, unknown>, viewFilter.value);
   });
 });
 
-const hasActiveFilters = computed(() =>
-  Boolean(filters.search || filters.stage || filters.owner || filters.legal_status),
+const activeCount = computed(
+  () =>
+    [filters.search, filters.stage, filters.owner, filters.legal_status, searchText.value.trim()]
+      .filter(Boolean).length +
+    effectiveConditions(viewFilter.value).length,
 );
+const hasActiveFilters = computed(() => activeCount.value > 0);
 
 function resetFilters() {
   filters.search = "";
   filters.stage = "";
   filters.owner = "";
   filters.legal_status = "";
+  searchText.value = "";
+  searchSelected.value = WF_SEARCH_FIELDS.map((f) => f.value);
+  viewFilter.value = emptyViewFilter();
   page.value = 1;
 }
 
@@ -563,27 +694,77 @@ const legalStatusDict = computed(() =>
 const legalStatusOptions = computed(() => legalStatusDict.value);
 
 // ===== 分页 =====
-const pageSize = 12;
+const pageSizeOptions = [10, 20, 50, 100];
+const savedPageSize = Number(localStorage.getItem("ipc_workflow_page_size"));
+const pageSize = ref(pageSizeOptions.includes(savedPageSize) ? savedPageSize : 10);
 const page = ref(1);
 const totalPages = computed(() =>
-  Math.max(1, Math.ceil(filteredItems.value.length / pageSize)),
+  Math.max(1, Math.ceil(sortedItems.value.length / pageSize.value)),
 );
-const paginatedItems = computed(() => {
-  const start = (page.value - 1) * pageSize;
-  return filteredItems.value.slice(start, start + pageSize);
+function onPageChange(next: number) {
+  page.value = Math.min(totalPages.value, Math.max(1, next));
+}
+function onPageSizeChange(size: number) {
+  pageSize.value = size;
+  localStorage.setItem("ipc_workflow_page_size", String(size));
+  page.value = 1;
+}
+
+/** 排序：按规则数组顺序逐级比较；空值始终排在最后 */
+const sortedItems = computed(() => {
+  const rules = sortRules.value.filter((r) => Boolean(r.field));
+  if (!rules.length) return filteredItems.value;
+  const valueOf = (row: Row, field: string): string =>
+    (field === "__wf_stage" ? row.__wf_stage : String((row as unknown as Record<string, unknown>)[field] ?? "")).trim();
+  return [...filteredItems.value].sort((a, b) => {
+    for (const rule of rules) {
+      const av = valueOf(a, rule.field);
+      const bv = valueOf(b, rule.field);
+      if (!av && bv) return 1;
+      if (av && !bv) return -1;
+      if (!av && !bv) continue;
+      const cmp = av.localeCompare(bv, "zh-CN");
+      if (cmp) return cmp * (rule.dir === "asc" ? 1 : -1);
+    }
+    return 0;
+  });
 });
-const displayPages = computed(() => {
-  const total = totalPages.value;
-  const cur = page.value;
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  const pages: (number | "...")[] = [1];
-  if (cur > 4) pages.push("...");
-  const start = Math.max(2, cur - 1);
-  const end = Math.min(total - 1, cur + 1);
-  for (let i = start; i <= end; i++) pages.push(i);
-  if (cur < total - 3) pages.push("...");
-  pages.push(total);
-  return pages;
+
+/** 当前页内按分组字段分桶 */
+const displayGroups = computed(() => {
+  const rows = paginatedItems.value;
+  if (!groupBy.value) {
+    return [{ key: "", label: "", items: rows }];
+  }
+  const buckets = new Map<string, Row[]>();
+  for (const row of rows) {
+    const raw = String(
+      (row as unknown as Record<string, unknown>)[groupBy.value] ?? "",
+    ).trim();
+    const key = raw || "未填写";
+    const list = buckets.get(key);
+    if (list) list.push(row);
+    else buckets.set(key, [row]);
+  }
+  return [...buckets.entries()].map(([key, list]) => ({ key, label: key, items: list }));
+});
+
+/** 跨分组连续编号，保证与分页序号一致 */
+const rowIndexByKey = computed(() => {
+  const out = new Map<string, number>();
+  let index = (page.value - 1) * pageSize.value;
+  for (const group of displayGroups.value) {
+    for (const row of group.items) out.set(row.__wf_id, ++index);
+  }
+  return out;
+});
+
+const paginatedItems = computed(() => {
+  const start = (page.value - 1) * pageSize.value;
+  return sortedItems.value.slice(start, start + pageSize.value);
+});
+watch(totalPages, (value) => {
+  if (page.value > value) page.value = value;
 });
 
 // ===== 轨迹节点样式 =====
@@ -781,6 +962,34 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 多维表格视图工具条：与前筛选控件区分 */
+.filter-row .view-toolbar {
+  margin-left: auto;
+}
+
+.group-row td {
+  padding: 6px 10px !important;
+  background: var(--surface-soft);
+}
+
+.group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.group-count {
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
 .head-actions {
   display: flex;
   gap: 10px;
@@ -1115,54 +1324,15 @@ td.op-col {
 .pagination {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
   color: var(--muted-strong);
-  font-size: var(--fs-sm);
-}
-.page-btn {
-  min-width: 28px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink-2);
   font-size: var(--fs-xs);
-  cursor: pointer;
-}
-.page-btn:hover:not(:disabled):not(.active) {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-.page-btn.active {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: #fff;
-  font-weight: 600;
-}
-.page-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.page-btn.link {
-  border: 0;
-  background: transparent;
-  color: var(--muted-strong);
-  font-weight: 500;
-}
-.page-btn.link:hover:not(:disabled) {
-  color: var(--primary);
-}
-.page-ellipsis {
-  padding: 0 2px;
-  color: var(--muted-strong);
 }
 .page-total {
-  margin-left: 12px;
   font-size: var(--fs-xs);
 }
 

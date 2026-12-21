@@ -600,6 +600,7 @@ const navItems = computed(() => [
     icon: "calendar",
     badge: weekDue.value,
   },
+  { path: "/fees", label: "产权费用管理", icon: "wallet" },
   { path: "/assistant", label: "AI 小助手", icon: "sparkle" },
   { path: "/todos", label: "待办复核", icon: "review", badge: todoBadge.value },
   ...(session.isAdmin || session.user.role === "auditor"

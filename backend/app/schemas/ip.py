@@ -121,6 +121,14 @@ class MessageCreate(BaseModel):
     model: str | None = Field(default=None, max_length=128)
 
 
+class FilterParseRequest(BaseModel):
+    """自然语言转视图筛选条件：携带当前页面的字段目录与动态选项。"""
+
+    text: str = Field(min_length=1, max_length=500)
+    fields: list[dict] = Field(default_factory=list)
+    value_options: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class DeadlineCreate(BaseModel):
     asset_id: int
     title: str = Field(min_length=1, max_length=128)
@@ -176,6 +184,7 @@ class TeamMemberCreate(BaseModel):
     # 留空时由系统生成一次性临时密码；兼容旧调用仍可显式传入（至少 8 位）
     password: str = Field(default="", max_length=128)
     email: str = Field(default="", max_length=128)
+    dingtalk_mobile: str = Field(default="", max_length=32)
     role: str = Field(default="专利代理师", max_length=32)
     system_role: str = Field(
         default="viewer", pattern="^(admin|auditor|operator|viewer)$"
@@ -193,6 +202,7 @@ class TeamMemberCreate(BaseModel):
 class TeamMemberUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     email: str = Field(default="", max_length=128)
+    dingtalk_mobile: str = Field(default="", max_length=32)
     system_role: str = Field(pattern="^(admin|auditor|operator|viewer)$")
     roles: list[str] = Field(default_factory=list)
     active: bool = True

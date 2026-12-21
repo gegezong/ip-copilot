@@ -66,20 +66,19 @@ def update_policy(payload: NotifyPolicy, db: Session = Depends(get_db)) -> dict:
 
 @router.get("/notify/preview")
 def preview_events(db: Session = Depends(get_db)) -> dict:
-    """只计算将要推送什么，不实际发送，便于管理员确认范围。"""
+    """只计算将要推送什么，不实际发送，便于管理员确认范围。含到期闹钟。"""
     events = notify_service.collect_events(db)
-    return {
-        "total": len(events),
-        "items": [
-            {
-                "event": item["event"],
-                "event_label": item["event_label"],
-                "title": item["title"],
-                "body": item["body"],
-            }
-            for item in events[:50]
-        ],
-    }
+    alarm_events = notify_service.collect_alarm_events(db)
+    items = [
+        {
+            "event": item["event"],
+            "event_label": item["event_label"],
+            "title": item["title"],
+            "body": item["body"],
+        }
+        for item in (events + alarm_events)[:50]
+    ]
+    return {"total": len(events) + len(alarm_events), "items": items}
 
 
 @router.post("/notify/dispatch")

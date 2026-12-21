@@ -25,14 +25,15 @@
         @delete="$emit('delete', $event)"
       />
     </div>
-    <div v-if="total > pageSize" class="pager">
-      <button type="button" :disabled="page <= 1" @click="$emit('page', page - 1)">
-        <AppIcon name="chevron-left" :size="13" />
-      </button>
-      <span>{{ page }} / {{ Math.max(1, Math.ceil(total / pageSize)) }} · 共 {{ total }} 条</span>
-      <button type="button" :disabled="page >= Math.ceil(total / pageSize)" @click="$emit('page', page + 1)">
-        <AppIcon name="chevron-right" :size="13" />
-      </button>
+    <div v-if="total > 0" class="pager">
+      <span class="pager-info">共 {{ total }} 条</span>
+      <TablePager
+        :page="page"
+        :page-size="pageSize"
+        :total="total"
+        @page-change="$emit('page', $event)"
+        @size-change="$emit('page-size', $event)"
+      />
     </div>
   </div>
 </template>
@@ -40,6 +41,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import AppIcon from "@/components/AppIcon.vue";
+import TablePager from "@/components/TablePager.vue";
 import TodoCard from "./TodoCard.vue";
 import type { TodoItem } from "@/types/todo";
 
@@ -66,6 +68,7 @@ defineEmits<{
   (e: "edit", id: number): void;
   (e: "delete", id: number): void;
   (e: "page", page: number): void;
+  (e: "page-size", pageSize: number): void;
 }>();
 
 const emptyText = computed(() =>
@@ -102,38 +105,17 @@ const emptyText = computed(() =>
 }
 .pager {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 10px;
   padding: 12px 0;
+  border-top: 1px solid var(--line);
   color: var(--muted-strong);
   font-size: var(--fs-xs);
 }
-.pager button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink-2);
-  cursor: pointer;
-  transition:
-    border-color 0.14s ease,
-    color 0.14s ease;
-}
-.pager button:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-.pager button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
-}
-.pager button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.pager-info {
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 </style>

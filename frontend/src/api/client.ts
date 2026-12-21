@@ -38,6 +38,8 @@ import type {
   AnnualFeeRule,
   DictGroup,
   DictOptionInput,
+  OverdueCleanupConfig,
+  OverdueCleanupRule,
   SystemSettings,
   TemplateInput,
   UsefulLinkGroup,
@@ -227,6 +229,19 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(rule),
     }),
+  overdueCleanup: () => request<OverdueCleanupConfig>("/settings/overdue-cleanup"),
+  saveOverdueCleanup: (rule: OverdueCleanupRule) =>
+    request<OverdueCleanupConfig>("/settings/overdue-cleanup", {
+      method: "PUT",
+      body: JSON.stringify(rule),
+    }),
+  runOverdueCleanup: () =>
+    request<{
+      cutoff: string;
+      deleted_deadlines: number;
+      deleted_todos: number;
+      total: number;
+    }>("/settings/overdue-cleanup/run", { method: "POST" }),
   updateWorkflowPolicy: (policy: WorkflowPolicy) =>
     request<WorkflowPolicy>("/settings/workflow-policy", {
       method: "PUT",
@@ -269,6 +284,13 @@ export const api = {
     date_to?: string;
     page?: number;
     page_size?: number;
+    /** 服务端排序字段（空串=默认申请日期倒序） */
+    order_by?: string;
+    order_dir?: "asc" | "desc";
+    /** 多维表格式条件筛选（JSON 字符串） */
+    conditions?: string;
+    /** 多条排序规则（JSON 字符串，数组顺序即优先级） */
+    sort_rules?: string;
   }) => request<AssetPage>(`/assets${query(params)}`),
   assetIds: (params: {
     search?: string;
@@ -282,6 +304,7 @@ export const api = {
     date_field?: string;
     date_from?: string;
     date_to?: string;
+    conditions?: string;
   }) => request<{ ids: number[]; total: number }>(`/assets/ids${query(params)}`),
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>("/auth/change-password", {
@@ -562,6 +585,20 @@ export const api = {
     }>(`/ai/conversations/${id}/messages`, {
       method: "POST",
       body: JSON.stringify({ content, ...(model ? { model } : {}) }),
+    }),
+  parseFilter: (payload: {
+    text: string;
+    fields: { value: string; label: string; kind?: string; options?: string[] }[];
+    value_options: Record<string, string[]>;
+  }) =>
+    request<{
+      logic: "and" | "or";
+      conditions: { field: string; op: string; value: string }[];
+      mode: string;
+      model: string;
+    }>("/ai/parse-filter", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   uploadDocument: async (assetId: number, file: File, category = "技术交底书") => {
     const form = new FormData();

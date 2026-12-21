@@ -35,6 +35,7 @@
           <div v-if="detail.reviewer"><span>复核人</span><b>{{ detail.reviewer }}</b></div>
           <div><span>优先级</span><b>{{ detail.priority }}</b></div>
           <div><span>内部期限</span><b>{{ detail.due_label }}</b></div>
+          <div v-if="detail.due_on"><span>到期提醒</span><b>{{ reminderText }}</b></div>
           <div v-for="tag in detail.tags" :key="tag"><span>标签</span><b>{{ tag }}</b></div>
         </div>
         <div v-if="detail.note" class="decided">{{ detail.note }}</div>
@@ -112,6 +113,15 @@ const emit = defineEmits<{
 const note = ref("");
 const draftChecked = ref<boolean[]>([]);
 const canDecide = computed(() => props.detail?.can_decide ?? false);
+const reminderText = computed(() => {
+  const d = props.detail;
+  if (!d) return "";
+  if (d.reminder_enabled === false) return "已关闭";
+  const days = d.reminder_days_before ?? 0;
+  const when = days ? `提前 ${days} 天` : "当天";
+  const time = d.reminder_time || "09:00";
+  return d.reminder_enabled === true ? `${when} ${time}` : `跟随系统 · ${when} ${time}`;
+});
 
 watch(
   () => props.detail?.id,

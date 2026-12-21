@@ -13,12 +13,18 @@
       </span>
     </section>
 
-    <div v-if="loading" class="state-panel" role="status" aria-live="polite">正在加载…</div>
+    <div v-if="loading" class="state-panel" role="status" aria-live="polite">
+      正在加载…
+    </div>
     <div v-else-if="error" class="state-panel" role="alert">
       <span>设置加载失败</span>
-      <button class="btn btn-ghost btn-small" type="button" @click="load">重试</button>
+      <button class="btn btn-ghost btn-small" type="button" @click="load">
+        重试
+      </button>
     </div>
-    <div v-else-if="!settings" class="state-panel" role="status">暂无设置数据</div>
+    <div v-else-if="!settings" class="state-panel" role="status">
+      暂无设置数据
+    </div>
 
     <template v-else>
       <div class="settings-layout">
@@ -49,504 +55,624 @@
 
         <!-- 内容区 -->
         <div class="settings-main">
-      <!-- 字段字典：产权类别 / 法律状态 -->
-      <section id="sec-dict" class="card setting-card">
-        <div class="card-head">
-          <div class="card-heading">
-            <span class="card-badge">
-              <AppIcon name="list" :size="17" />
-            </span>
-            <div>
-              <h2 class="card-title">字段字典</h2>
-              <p class="card-subtitle">
-                管理案件录入时可选择的字段取值；重命名会自动同步已有案件数据。
-              </p>
-            </div>
-          </div>
-          <span class="tag tag-beige">{{ dictRows.length }} 项</span>
-        </div>
-
-        <div class="seg-tabs" role="tablist">
-          <button
-            v-for="tab in dictTabs"
-            :key="tab.key"
-            class="seg-tab"
-            :class="{ active: dictTab === tab.key }"
-            type="button"
-            role="tab"
-            :aria-selected="dictTab === tab.key"
-            @click="switchDictTab(tab.key)"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
-        <div class="row-toolbar">
-          <button class="btn btn-soft btn-small" type="button" @click="addDictRow">
-            <AppIcon name="plus" :size="13" />
-            {{ addButtonLabel }}
-          </button>
-          <span class="row-note">{{ dictNote }}</span>
-        </div>
-
-        <!-- 全部公司：一级公司 + 二级公司（申请中心） -->
-        <template v-if="dictTab === 'company'">
-          <ul class="company-list">
-            <li v-for="(company, index) in companyRows" :key="company.key" class="company-group">
-              <div class="opt-row company-row">
-                <span class="opt-index">{{ index + 1 }}</span>
-                <el-input
-                  v-model="company.name"
-                  size="small"
-                  class="opt-name"
-                  placeholder="一级公司名称"
-                  maxlength="64"
-                  @focus="rememberCompanyName(company)"
-                  @change="onCompanyRenamed(company)"
-                />
-                <span class="opt-usage child-count">{{ childrenOf(company).length }} 个二级公司</span>
-                <span class="opt-usage" :class="{ used: company.usage_count > 0 }">
-                  {{ company.usage_count > 0 ? `${company.usage_count} 件在用` : "未被使用" }}
+          <!-- 字段字典：产权类别 / 法律状态 -->
+          <section id="sec-dict" class="card setting-card">
+            <div class="card-head">
+              <div class="card-heading">
+                <span class="card-badge">
+                  <AppIcon name="list" :size="17" />
                 </span>
-                <el-switch v-model="company.enabled" size="small" />
-                <button class="btn btn-ghost btn-tiny" type="button" @click="addCenter(company)">
-                  <AppIcon name="plus" :size="12" />
-                  二级公司
-                </button>
-                <button
-                  class="icon-action"
-                  type="button"
-                  :disabled="company.usage_count > 0 || childrenOf(company).length > 0"
-                  :title="
-                    company.usage_count > 0
-                      ? '仍被案件引用，无法删除'
-                      : childrenOf(company).length > 0
-                        ? '请先删除其二级公司'
-                        : '删除公司'
-                  "
-                  @click="removeCompany(index)"
-                >
-                  <AppIcon name="trash" :size="14" />
-                </button>
+                <div>
+                  <h2 class="card-title">字段字典</h2>
+                  <p class="card-subtitle">
+                    管理案件录入时可选择的字段取值；重命名会自动同步已有案件数据。
+                  </p>
+                </div>
               </div>
-              <ul v-if="childrenOf(company).length" class="center-list">
-                <li v-for="child in childrenOf(company)" :key="child.key" class="opt-row center-row">
-                  <span class="opt-index child-index">└</span>
+              <span class="tag tag-beige">{{ dictRows.length }} 项</span>
+            </div>
+
+            <div class="seg-tabs" role="tablist">
+              <button
+                v-for="tab in dictTabs"
+                :key="tab.key"
+                class="seg-tab"
+                :class="{ active: dictTab === tab.key }"
+                type="button"
+                role="tab"
+                :aria-selected="dictTab === tab.key"
+                @click="switchDictTab(tab.key)"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+
+            <div class="row-toolbar">
+              <button
+                class="btn btn-soft btn-small"
+                type="button"
+                @click="addDictRow"
+              >
+                <AppIcon name="plus" :size="13" />
+                {{ addButtonLabel }}
+              </button>
+              <span class="row-note">{{ dictNote }}</span>
+            </div>
+
+            <!-- 全部公司：一级公司 + 二级公司（申请中心） -->
+            <template v-if="dictTab === 'company'">
+              <ul class="company-list">
+                <li
+                  v-for="(company, index) in companyRows"
+                  :key="company.key"
+                  class="company-group"
+                >
+                  <div class="opt-row company-row">
+                    <span class="opt-index">{{ index + 1 }}</span>
+                    <el-input
+                      v-model="company.name"
+                      size="small"
+                      class="opt-name"
+                      placeholder="一级公司名称"
+                      maxlength="64"
+                      @focus="rememberCompanyName(company)"
+                      @change="onCompanyRenamed(company)"
+                    />
+                    <span class="opt-usage child-count"
+                      >{{ childrenOf(company).length }} 个二级公司</span
+                    >
+                    <span
+                      class="opt-usage"
+                      :class="{ used: company.usage_count > 0 }"
+                    >
+                      {{
+                        company.usage_count > 0
+                          ? `${company.usage_count} 件在用`
+                          : "未被使用"
+                      }}
+                    </span>
+                    <el-switch v-model="company.enabled" size="small" />
+                    <button
+                      class="btn btn-ghost btn-tiny"
+                      type="button"
+                      @click="addCenter(company)"
+                    >
+                      <AppIcon name="plus" :size="12" />
+                      二级公司
+                    </button>
+                    <button
+                      class="icon-action"
+                      type="button"
+                      :disabled="
+                        company.usage_count > 0 ||
+                        childrenOf(company).length > 0
+                      "
+                      :title="
+                        company.usage_count > 0
+                          ? '仍被案件引用，无法删除'
+                          : childrenOf(company).length > 0
+                            ? '请先删除其二级公司'
+                            : '删除公司'
+                      "
+                      @click="removeCompany(index)"
+                    >
+                      <AppIcon name="trash" :size="14" />
+                    </button>
+                  </div>
+                  <ul v-if="childrenOf(company).length" class="center-list">
+                    <li
+                      v-for="child in childrenOf(company)"
+                      :key="child.key"
+                      class="opt-row center-row"
+                    >
+                      <span class="opt-index child-index">└</span>
+                      <el-input
+                        v-model="child.name"
+                        size="small"
+                        class="opt-name"
+                        placeholder="二级公司名称，如 AT"
+                        maxlength="64"
+                      />
+                      <span
+                        class="opt-usage"
+                        :class="{ used: child.usage_count > 0 }"
+                      >
+                        {{
+                          child.usage_count > 0
+                            ? `${child.usage_count} 件在用`
+                            : "未被使用"
+                        }}
+                      </span>
+                      <el-switch v-model="child.enabled" size="small" />
+                      <button
+                        class="icon-action"
+                        type="button"
+                        :disabled="child.usage_count > 0"
+                        :title="
+                          child.usage_count > 0
+                            ? '仍被案件引用，无法删除'
+                            : '删除二级公司'
+                        "
+                        @click="removeCenter(child)"
+                      >
+                        <AppIcon name="trash" :size="14" />
+                      </button>
+                    </li>
+                  </ul>
+                  <div v-else class="center-empty">
+                    暂无二级公司，点击「二级公司」添加。
+                  </div>
+                </li>
+                <li v-if="!companyRows.length" class="opt-empty">
+                  暂无公司，点击「新增公司」添加。
+                </li>
+              </ul>
+
+              <div v-if="orphanCenters.length" class="orphan-block">
+                <div class="orphan-title">
+                  未归属的二级公司（导入产生，请选择所属一级公司）
+                </div>
+                <div
+                  v-for="child in orphanCenters"
+                  :key="child.key"
+                  class="opt-row center-row"
+                >
                   <el-input
                     v-model="child.name"
                     size="small"
                     class="opt-name"
-                    placeholder="二级公司名称，如 AT"
                     maxlength="64"
                   />
-                  <span class="opt-usage" :class="{ used: child.usage_count > 0 }">
-                    {{ child.usage_count > 0 ? `${child.usage_count} 件在用` : "未被使用" }}
+                  <el-select
+                    v-model="child.parent_name"
+                    size="small"
+                    class="orphan-select"
+                    placeholder="选择一级公司"
+                  >
+                    <el-option
+                      v-for="company in companyRows"
+                      :key="company.key"
+                      :label="company.name"
+                      :value="company.name"
+                    />
+                  </el-select>
+                  <span
+                    class="opt-usage"
+                    :class="{ used: child.usage_count > 0 }"
+                  >
+                    {{
+                      child.usage_count > 0
+                        ? `${child.usage_count} 件在用`
+                        : "未被使用"
+                    }}
                   </span>
                   <el-switch v-model="child.enabled" size="small" />
                   <button
                     class="icon-action"
                     type="button"
                     :disabled="child.usage_count > 0"
-                    :title="child.usage_count > 0 ? '仍被案件引用，无法删除' : '删除二级公司'"
+                    :title="
+                      child.usage_count > 0
+                        ? '仍被案件引用，无法删除'
+                        : '删除二级公司'
+                    "
                     @click="removeCenter(child)"
                   >
                     <AppIcon name="trash" :size="14" />
                   </button>
-                </li>
-              </ul>
-              <div v-else class="center-empty">暂无二级公司，点击「二级公司」添加。</div>
-            </li>
-            <li v-if="!companyRows.length" class="opt-empty">暂无公司，点击「新增公司」添加。</li>
-          </ul>
+                </div>
+              </div>
+            </template>
 
-          <div v-if="orphanCenters.length" class="orphan-block">
-            <div class="orphan-title">未归属的二级公司（导入产生，请选择所属一级公司）</div>
-            <div v-for="child in orphanCenters" :key="child.key" class="opt-row center-row">
-              <el-input v-model="child.name" size="small" class="opt-name" maxlength="64" />
-              <el-select
-                v-model="child.parent_name"
-                size="small"
-                class="orphan-select"
-                placeholder="选择一级公司"
+            <!-- 产权类别 / 法律状态 / 代理公司：平铺列表 -->
+            <ul v-else class="opt-list">
+              <li
+                v-for="(row, index) in dictRows"
+                :key="row.key"
+                class="opt-row"
               >
-                <el-option
-                  v-for="company in companyRows"
-                  :key="company.key"
-                  :label="company.name"
-                  :value="company.name"
+                <span class="opt-index">{{ index + 1 }}</span>
+                <el-color-picker
+                  v-if="dictTab === 'ip_type'"
+                  v-model="row.color"
+                  size="small"
+                  :teleported="false"
                 />
-              </el-select>
-              <span class="opt-usage" :class="{ used: child.usage_count > 0 }">
-                {{ child.usage_count > 0 ? `${child.usage_count} 件在用` : "未被使用" }}
-              </span>
-              <el-switch v-model="child.enabled" size="small" />
-              <button
-                class="icon-action"
-                type="button"
-                :disabled="child.usage_count > 0"
-                :title="child.usage_count > 0 ? '仍被案件引用，无法删除' : '删除二级公司'"
-                @click="removeCenter(child)"
-              >
-                <AppIcon name="trash" :size="14" />
-              </button>
-            </div>
-          </div>
-        </template>
-
-        <!-- 产权类别 / 法律状态 / 代理公司：平铺列表 -->
-        <ul v-else class="opt-list">
-          <li v-for="(row, index) in dictRows" :key="row.key" class="opt-row">
-            <span class="opt-index">{{ index + 1 }}</span>
-            <el-color-picker
-              v-if="dictTab === 'ip_type'"
-              v-model="row.color"
-              size="small"
-              :teleported="false"
-            />
-            <el-input
-              v-model="row.name"
-              size="small"
-              class="opt-name"
-              placeholder="选项名称"
-              maxlength="64"
-            />
-            <span class="opt-usage" :class="{ used: row.usage_count > 0 }">
-              {{ row.usage_count > 0 ? `${row.usage_count} 件在用` : "未被使用" }}
-            </span>
-            <el-switch v-model="row.enabled" size="small" />
-            <button
-              class="icon-action"
-              type="button"
-              :disabled="row.usage_count > 0"
-              :title="row.usage_count > 0 ? '仍被案件引用，无法删除' : '删除选项'"
-              @click="removeDictRow(index)"
-            >
-              <AppIcon name="trash" :size="14" />
-            </button>
-          </li>
-          <li v-if="!dictRows.length" class="opt-empty">暂无选项，点击「{{ addButtonLabel }}」添加。</li>
-        </ul>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-primary btn-small"
-            type="button"
-            :disabled="dictSaving || !dictDirty"
-            @click="saveDict"
-          >
-            {{ dictSaving ? "保存中…" : "保存字段字典" }}
-          </button>
-          <button class="btn btn-ghost btn-small" type="button" :disabled="dictSaving" @click="resetDict">
-            还原
-          </button>
-        </div>
-      </section>
-
-      <!-- 流程阶段 -->
-      <section id="sec-stage" class="card setting-card">
-        <div class="card-head">
-          <div class="card-heading">
-            <span class="card-badge">
-              <AppIcon name="route" :size="17" />
-            </span>
-            <div>
-              <h2 class="card-title">工作流程阶段</h2>
-              <p class="card-subtitle">
-                定义案件从撰写到授权的内部流程阶段与顺序，驱动流程看板与概览漏斗；法律状态为独立字段，可单独维护。
-              </p>
-            </div>
-          </div>
-          <span class="tag tag-beige">{{ stageRows.length }} 个阶段</span>
-        </div>
-
-        <div class="row-toolbar">
-          <button class="btn btn-soft btn-small" type="button" @click="addStageRow">
-            <AppIcon name="plus" :size="13" />
-            新增阶段
-          </button>
-          <span class="row-note">
-            「已授权 / 已驳回 / 已失效」为系统保留的归档阶段，不可重命名，但可调整顺序与说明。
-          </span>
-        </div>
-
-        <ul class="opt-list stage-list">
-          <li v-for="(row, index) in stageRows" :key="row.key" class="opt-row stage-row">
-            <span class="opt-index">{{ index + 1 }}</span>
-            <div class="stage-move">
-              <button
-                class="icon-action"
-                type="button"
-                :disabled="index === 0"
-                title="上移"
-                @click="moveStage(index, -1)"
-              >
-                <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" class="flip" />
-              </button>
-              <button
-                class="icon-action"
-                type="button"
-                :disabled="index === stageRows.length - 1"
-                title="下移"
-                @click="moveStage(index, 1)"
-              >
-                <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" />
-              </button>
-            </div>
-            <el-input
-              v-model="row.name"
-              size="small"
-              class="opt-name"
-              placeholder="阶段名称"
-              maxlength="64"
-            />
-            <el-input
-              v-model="row.hint"
-              size="small"
-              class="stage-hint"
-              placeholder="阶段说明（展示在流程看板）"
-              maxlength="128"
-            />
-            <span class="opt-usage" :class="{ used: row.usage_count > 0 }">
-              {{ row.usage_count > 0 ? `${row.usage_count} 件在用` : "未被使用" }}
-            </span>
-            <el-switch v-model="row.enabled" size="small" />
-            <button
-              class="icon-action"
-              type="button"
-              :disabled="row.usage_count > 0 || isProtectedStage(row.name)"
-              :title="
-                isProtectedStage(row.name)
-                  ? '系统保留阶段，无法删除'
-                  : row.usage_count > 0
-                    ? '仍被案件引用，无法删除'
-                    : '删除阶段'
-              "
-              @click="removeStageRow(index)"
-            >
-              <AppIcon name="trash" :size="14" />
-            </button>
-          </li>
-        </ul>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-primary btn-small"
-            type="button"
-            :disabled="stageSaving || !stageDirty"
-            @click="saveStages"
-          >
-            {{ stageSaving ? "保存中…" : "保存流程阶段" }}
-          </button>
-          <button
-            class="btn btn-ghost btn-small"
-            type="button"
-            :disabled="stageSaving"
-            @click="resetStages"
-          >
-            还原
-          </button>
-        </div>
-
-      </section>
-
-      <!-- 流转规则（从流程阶段中拆出，独立保存区） -->
-      <section id="sec-policy" class="card setting-card">
-        <div class="card-head">
-          <div class="card-heading">
-            <span class="card-badge">
-              <AppIcon name="settings" :size="17" />
-            </span>
-            <div>
-              <h2 class="card-title">流转规则</h2>
-              <p class="card-subtitle">
-                控制案件在流程阶段之间的流转行为，与阶段顺序相互独立。
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div class="rule-bar rule-bar-standalone">
-          <label class="rule-item">
-            <span class="rule-text">
-              <strong>允许阶段回退</strong>
-              <em>关闭后不能退回上一阶段</em>
-            </span>
-            <el-switch v-model="policyForm.allow_back" size="small" />
-          </label>
-          <label class="rule-item">
-            <span class="rule-text">
-              <strong>变更必须填写说明</strong>
-              <em>每次流转都要填写说明</em>
-            </span>
-            <el-switch v-model="policyForm.require_note" size="small" />
-          </label>
-        </div>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-primary btn-small"
-            type="button"
-            :disabled="policySaving || !policyDirty"
-            @click="savePolicy"
-          >
-            {{ policySaving ? "保存中…" : "保存流转规则" }}
-          </button>
-          <button
-            class="btn btn-ghost btn-small"
-            type="button"
-            :disabled="policySaving"
-            @click="resetPolicy"
-          >
-            还原
-          </button>
-        </div>
-      </section>
-
-      <!-- 流程模板管理 -->
-      <section id="sec-template" class="card setting-card">
-        <div class="card-head">
-          <div class="card-heading">
-            <span class="card-badge">
-              <AppIcon name="grid" :size="17" />
-            </span>
-            <div>
-              <h2 class="card-title">流程模板</h2>
-              <p class="card-subtitle">
-                命名的阶段序列，可指定给专利生命周期；新建案件时选择模板，详情页将按模板展示流程。
-              </p>
-            </div>
-          </div>
-          <div class="tpl-head-side">
-            <span class="tag tag-beige">{{ templates.length + 1 }} 套</span>
-            <button class="btn btn-soft btn-small" type="button" @click="openTemplateDialog()">
-              <AppIcon name="plus" :size="13" />
-              新建模板
-            </button>
-          </div>
-        </div>
-
-        <ul class="tpl-list">
-          <li class="tpl-default">
-            <div class="tpl-default-main">
-              <div class="tpl-default-title">
-                <span class="tpl-default-pin">
-                  <AppIcon name="lock" :size="12" />
+                <el-input
+                  v-model="row.name"
+                  size="small"
+                  class="opt-name"
+                  placeholder="选项名称"
+                  maxlength="64"
+                />
+                <span class="opt-usage" :class="{ used: row.usage_count > 0 }">
+                  {{
+                    row.usage_count > 0
+                      ? `${row.usage_count} 件在用`
+                      : "未被使用"
+                  }}
                 </span>
-                <span class="tpl-name">系统默认流程</span>
-                <span class="opt-usage">系统内置</span>
-              </div>
-              <p class="tpl-desc">未选择流程模板的案件按此阶段序列流转，不可编辑或删除。</p>
-            </div>
-            <div class="tpl-chips">
-              <span v-for="stage in systemStages" :key="stage" class="tpl-chip">{{ stage }}</span>
-            </div>
-          </li>
-          <li v-for="tpl in templates" :key="tpl.id" class="tpl-card">
-            <div class="tpl-card-head">
-              <div class="tpl-name">
-                {{ tpl.name }}
-                <span class="opt-usage" :class="{ used: tpl.usage_count > 0 }">
-                  {{ tpl.usage_count > 0 ? `${tpl.usage_count} 件在用` : "未被使用" }}
-                </span>
-              </div>
-              <div class="tpl-actions">
-                <button class="btn btn-ghost btn-small" type="button" @click="openTemplateDialog(tpl)">
-                  编辑
-                </button>
+                <el-switch v-model="row.enabled" size="small" />
                 <button
-                  class="btn btn-danger-ghost btn-small"
+                  class="icon-action"
                   type="button"
-                  :disabled="tpl.usage_count > 0"
-                  :title="tpl.usage_count > 0 ? '仍被案件使用，无法删除' : '删除模板'"
-                  @click="removeTemplate(tpl)"
+                  :disabled="row.usage_count > 0"
+                  :title="
+                    row.usage_count > 0 ? '仍被案件引用，无法删除' : '删除选项'
+                  "
+                  @click="removeDictRow(index)"
                 >
-                  删除
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </li>
+              <li v-if="!dictRows.length" class="opt-empty">
+                暂无选项，点击「{{ addButtonLabel }}」添加。
+              </li>
+            </ul>
+
+            <div class="card-actions">
+              <button
+                class="btn btn-primary btn-small"
+                type="button"
+                :disabled="dictSaving || !dictDirty"
+                @click="saveDict"
+              >
+                {{ dictSaving ? "保存中…" : "保存字段字典" }}
+              </button>
+              <button
+                class="btn btn-ghost btn-small"
+                type="button"
+                :disabled="dictSaving"
+                @click="resetDict"
+              >
+                还原
+              </button>
+            </div>
+          </section>
+
+          <!-- 流程阶段 -->
+          <section id="sec-stage" class="card setting-card">
+            <div class="card-head">
+              <div class="card-heading">
+                <span class="card-badge">
+                  <AppIcon name="route" :size="17" />
+                </span>
+                <div>
+                  <h2 class="card-title">工作流程阶段</h2>
+                  <p class="card-subtitle">
+                    定义案件从撰写到授权的内部流程阶段与顺序，驱动流程看板与概览漏斗；法律状态为独立字段，可单独维护。
+                  </p>
+                </div>
+              </div>
+              <span class="tag tag-beige">{{ stageRows.length }} 个阶段</span>
+            </div>
+
+            <div class="row-toolbar">
+              <button
+                class="btn btn-soft btn-small"
+                type="button"
+                @click="addStageRow"
+              >
+                <AppIcon name="plus" :size="13" />
+                新增阶段
+              </button>
+              <span class="row-note">
+                「已授权 / 已驳回 /
+                已失效」为系统保留的归档阶段，不可重命名，但可调整顺序与说明。
+              </span>
+            </div>
+
+            <ul class="opt-list stage-list">
+              <li
+                v-for="(row, index) in stageRows"
+                :key="row.key"
+                class="opt-row stage-row"
+              >
+                <span class="opt-index">{{ index + 1 }}</span>
+                <div class="stage-move">
+                  <button
+                    class="icon-action"
+                    type="button"
+                    :disabled="index === 0"
+                    title="上移"
+                    @click="moveStage(index, -1)"
+                  >
+                    <AppIcon
+                      name="chevron-down"
+                      :size="15"
+                      :stroke-width="2.6"
+                      class="flip"
+                    />
+                  </button>
+                  <button
+                    class="icon-action"
+                    type="button"
+                    :disabled="index === stageRows.length - 1"
+                    title="下移"
+                    @click="moveStage(index, 1)"
+                  >
+                    <AppIcon
+                      name="chevron-down"
+                      :size="15"
+                      :stroke-width="2.6"
+                    />
+                  </button>
+                </div>
+                <el-input
+                  v-model="row.name"
+                  size="small"
+                  class="opt-name"
+                  placeholder="阶段名称"
+                  maxlength="64"
+                />
+                <el-input
+                  v-model="row.hint"
+                  size="small"
+                  class="stage-hint"
+                  placeholder="阶段说明（展示在流程看板）"
+                  maxlength="128"
+                />
+                <span class="opt-usage" :class="{ used: row.usage_count > 0 }">
+                  {{
+                    row.usage_count > 0
+                      ? `${row.usage_count} 件在用`
+                      : "未被使用"
+                  }}
+                </span>
+                <el-switch v-model="row.enabled" size="small" />
+                <button
+                  class="icon-action"
+                  type="button"
+                  :disabled="row.usage_count > 0 || isProtectedStage(row.name)"
+                  :title="
+                    isProtectedStage(row.name)
+                      ? '系统保留阶段，无法删除'
+                      : row.usage_count > 0
+                        ? '仍被案件引用，无法删除'
+                        : '删除阶段'
+                  "
+                  @click="removeStageRow(index)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </li>
+            </ul>
+
+            <div class="rule-bar">
+              <label class="rule-item">
+                <span class="rule-text">
+                  <strong>允许阶段回退</strong>
+                  <em>关闭后不能退回上一阶段</em>
+                </span>
+                <el-switch v-model="policyForm.allow_back" size="small" />
+              </label>
+              <label class="rule-item">
+                <span class="rule-text">
+                  <strong>变更必须填写说明</strong>
+                  <em>每次流转都要填写说明</em>
+                </span>
+                <el-switch v-model="policyForm.require_note" size="small" />
+              </label>
+            </div>
+
+            <div class="card-actions">
+              <button
+                class="btn btn-primary btn-small"
+                type="button"
+                :disabled="stageSaving || !stageCardDirty"
+                @click="saveStages"
+              >
+                {{ stageSaving ? "保存中…" : "保存流程设置" }}
+              </button>
+              <button
+                class="btn btn-ghost btn-small"
+                type="button"
+                :disabled="stageSaving"
+                @click="resetStages"
+              >
+                还原
+              </button>
+            </div>
+          </section>
+
+          <!-- 流程模板管理 -->
+          <section id="sec-template" class="card setting-card">
+            <div class="card-head">
+              <div class="card-heading">
+                <span class="card-badge">
+                  <AppIcon name="grid" :size="17" />
+                </span>
+                <div>
+                  <h2 class="card-title">流程模板</h2>
+                  <p class="card-subtitle">
+                    命名的阶段序列，可指定给专利生命周期；新建案件时选择模板，详情页将按模板展示流程。
+                  </p>
+                </div>
+              </div>
+              <div class="tpl-head-side">
+                <span class="tag tag-beige">{{ templates.length + 1 }} 套</span>
+                <button
+                  class="btn btn-soft btn-small"
+                  type="button"
+                  @click="openTemplateDialog()"
+                >
+                  <AppIcon name="plus" :size="13" />
+                  新建模板
                 </button>
               </div>
             </div>
-            <div class="tpl-card-body">
-              <div v-if="tpl.description" class="tpl-desc">{{ tpl.description }}</div>
-              <ol class="tpl-steps">
-                <li v-for="(stage, index) in tpl.stages" :key="stage" class="tpl-step">
-                  <span class="tpl-step-dot">{{ index + 1 }}</span>
-                  <span class="tpl-step-name">{{ stage }}</span>
-                </li>
-              </ol>
+
+            <ul class="tpl-list">
+              <li class="tpl-default">
+                <div class="tpl-default-main">
+                  <div class="tpl-default-title">
+                    <span class="tpl-default-pin">
+                      <AppIcon name="lock" :size="12" />
+                    </span>
+                    <span class="tpl-name">系统默认流程</span>
+                    <span class="opt-usage">系统内置</span>
+                  </div>
+                  <p class="tpl-desc">
+                    未选择流程模板的案件按此阶段序列流转，不可编辑或删除。
+                  </p>
+                </div>
+                <div class="tpl-chips">
+                  <span
+                    v-for="stage in systemStages"
+                    :key="stage"
+                    class="tpl-chip"
+                    >{{ stage }}</span
+                  >
+                </div>
+              </li>
+              <li v-for="tpl in templates" :key="tpl.id" class="tpl-card">
+                <div class="tpl-card-head">
+                  <div class="tpl-name">
+                    {{ tpl.name }}
+                    <span
+                      class="opt-usage"
+                      :class="{ used: tpl.usage_count > 0 }"
+                    >
+                      {{
+                        tpl.usage_count > 0
+                          ? `${tpl.usage_count} 件在用`
+                          : "未被使用"
+                      }}
+                    </span>
+                  </div>
+                  <div class="tpl-actions">
+                    <button
+                      class="btn btn-ghost btn-small"
+                      type="button"
+                      @click="openTemplateDialog(tpl)"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      class="btn btn-danger-ghost btn-small"
+                      type="button"
+                      :disabled="tpl.usage_count > 0"
+                      :title="
+                        tpl.usage_count > 0
+                          ? '仍被案件使用，无法删除'
+                          : '删除模板'
+                      "
+                      @click="removeTemplate(tpl)"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+                <div class="tpl-card-body">
+                  <div v-if="tpl.description" class="tpl-desc">
+                    {{ tpl.description }}
+                  </div>
+                  <ol class="tpl-steps">
+                    <li
+                      v-for="(stage, index) in tpl.stages"
+                      :key="stage"
+                      class="tpl-step"
+                    >
+                      <span class="tpl-step-dot">{{ index + 1 }}</span>
+                      <span class="tpl-step-name">{{ stage }}</span>
+                    </li>
+                  </ol>
+                </div>
+              </li>
+              <li v-if="!templates.length" class="opt-empty">
+                暂无模板，点击「新建模板」创建。
+              </li>
+            </ul>
+          </section>
+
+          <!-- 年费预警规则 -->
+          <section id="sec-fee" class="card setting-card fee-card">
+            <div class="card-head">
+              <div class="card-heading">
+                <span class="card-badge">
+                  <AppIcon name="clock" :size="17" />
+                </span>
+                <div>
+                  <h2 class="card-title">年费预警规则</h2>
+                  <p class="card-subtitle">
+                    控制概览与期限页的年费提醒口径：提前天数、紧急阈值与逾期项处理。
+                  </p>
+                </div>
+              </div>
+              <el-switch v-model="feeForm.enabled" size="small" />
             </div>
-          </li>
-          <li v-if="!templates.length" class="opt-empty">暂无模板，点击「新建模板」创建。</li>
-        </ul>
-      </section>
 
-      <!-- 年费预警规则 -->
-      <section id="sec-fee" class="card setting-card fee-card">
-        <div class="card-head">
-          <div class="card-heading">
-            <span class="card-badge">
-              <AppIcon name="clock" :size="17" />
-            </span>
-            <div>
-              <h2 class="card-title">年费预警规则</h2>
-              <p class="card-subtitle">
-                控制概览与期限页的年费提醒口径：提前天数、紧急阈值与逾期项处理。
-              </p>
+            <div class="fee-grid">
+              <label class="fee-field">
+                <span class="fee-label">提前预警天数</span>
+                <el-input-number
+                  v-model="feeForm.warning_days"
+                  :min="1"
+                  :max="365"
+                  size="small"
+                />
+                <span class="fee-desc">距离缴费截止还剩多少天时开始提醒</span>
+              </label>
+              <label class="fee-field">
+                <span class="fee-label">紧急提醒阈值（天）</span>
+                <el-input-number
+                  v-model="feeForm.urgent_days"
+                  :min="1"
+                  :max="90"
+                  size="small"
+                />
+                <span class="fee-desc"
+                  >剩余天数低于该值时标记为紧急，需小于提前预警天数</span
+                >
+              </label>
+              <div class="fee-field">
+                <span class="fee-label">提醒渠道</span>
+                <span class="fee-desc">
+                  年费预警随「期限临期/逾期」事件，通过系统设置页底部的「群机器人提醒」渠道推送。
+                </span>
+              </div>
+              <div class="fee-field">
+                <span class="fee-label">逾期项处理</span>
+                <el-switch
+                  v-model="feeForm.include_overdue"
+                  size="small"
+                  active-text="在提醒中显示已逾期项"
+                />
+                <span class="fee-desc">关闭后概览仅展示未逾期与临期年费</span>
+              </div>
             </div>
-          </div>
-          <el-switch v-model="feeForm.enabled" size="small" />
-        </div>
 
-        <div class="fee-grid">
-          <label class="fee-field">
-            <span class="fee-label">提前预警天数</span>
-            <el-input-number v-model="feeForm.warning_days" :min="1" :max="365" size="small" />
-            <span class="fee-desc">距离缴费截止还剩多少天时开始提醒</span>
-          </label>
-          <label class="fee-field">
-            <span class="fee-label">紧急提醒阈值（天）</span>
-            <el-input-number v-model="feeForm.urgent_days" :min="1" :max="90" size="small" />
-            <span class="fee-desc">剩余天数低于该值时标记为紧急，需小于提前预警天数</span>
-          </label>
-          <div class="fee-field">
-            <span class="fee-label">提醒渠道</span>
-            <span class="fee-desc">
-              年费预警随「期限临期/逾期」事件，通过系统设置页底部的「群机器人提醒」渠道推送。
-            </span>
-          </div>
-          <div class="fee-field">
-            <span class="fee-label">逾期项处理</span>
-            <el-switch
-              v-model="feeForm.include_overdue"
-              size="small"
-              active-text="在提醒中显示已逾期项"
-            />
-            <span class="fee-desc">关闭后概览仅展示未逾期与临期年费</span>
-          </div>
-        </div>
+            <div class="card-actions">
+              <button
+                class="btn btn-primary btn-small"
+                type="button"
+                :disabled="feeSaving || !feeDirty"
+                @click="saveFee"
+              >
+                {{ feeSaving ? "保存中…" : "保存预警规则" }}
+              </button>
+              <button
+                class="btn btn-ghost btn-small"
+                type="button"
+                :disabled="feeSaving"
+                @click="resetFee"
+              >
+                还原
+              </button>
+            </div>
+          </section>
 
-        <div class="card-actions">
-          <button
-            class="btn btn-primary btn-small"
-            type="button"
-            :disabled="feeSaving || !feeDirty"
-            @click="saveFee"
-          >
-            {{ feeSaving ? "保存中…" : "保存预警规则" }}
-          </button>
-          <button class="btn btn-ghost btn-small" type="button" :disabled="feeSaving" @click="resetFee">
-            还原
-          </button>
-        </div>
-      </section>
+          <!-- 待办规则：案件驱动待办的自动生成规则 -->
+          <TodoRulesPanel id="sec-todo" />
 
-      <!-- 待办规则：案件驱动待办的自动生成规则 -->
-      <TodoRulesPanel id="sec-todo" />
+          <!-- 逾期自动清理：管理员配置启用与逾期天数 -->
+          <OverdueCleanupPanel id="sec-cleanup" />
 
-      <!-- 消息通知：企业微信 / 钉钉群机器人 -->
-      <NotifySettingsPanel id="sec-notify" />
+          <!-- 消息通知：企业微信 / 钉钉群机器人 -->
+          <NotifySettingsPanel id="sec-notify" />
 
-      <!-- 常用工具与网站：概览页快捷入口 -->
-      <UsefulLinksPanel id="sec-links" />
-
+          <!-- 常用工具与网站：概览页快捷入口 -->
+          <UsefulLinksPanel id="sec-links" />
         </div>
       </div>
     </template>
@@ -562,7 +688,11 @@
       <div class="tpl-form">
         <div class="field">
           <label>模板名称</label>
-          <el-input v-model="tplForm.name" placeholder="例如：PCT 国际申请流程" maxlength="64" />
+          <el-input
+            v-model="tplForm.name"
+            placeholder="例如：PCT 国际申请流程"
+            maxlength="64"
+          />
         </div>
         <div class="field">
           <label>模板说明</label>
@@ -612,11 +742,18 @@
                   <AppIcon name="chevron-down" :size="13" />
                 </button>
               </span>
-              <button class="icon-action" type="button" title="移除阶段" @click="removeTplStage(index)">
+              <button
+                class="icon-action"
+                type="button"
+                title="移除阶段"
+                @click="removeTplStage(index)"
+              >
                 <AppIcon name="close" :size="13" />
               </button>
             </li>
-            <li v-if="!tplForm.stages.length" class="opt-empty">尚未选择任何阶段。</li>
+            <li v-if="!tplForm.stages.length" class="opt-empty">
+              尚未选择任何阶段。
+            </li>
           </ul>
           <el-select
             v-model="tplStageDraft"
@@ -642,18 +779,23 @@
           >
             追加阶段
           </button>
-          <p class="tpl-add-hint">可从系统阶段中选择，也可直接输入新的阶段名后追加。</p>
         </div>
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <button class="btn btn-ghost" type="button" @click="tplDialogVisible = false">
+          <button
+            class="btn btn-ghost"
+            type="button"
+            @click="tplDialogVisible = false"
+          >
             取消
           </button>
           <button
             class="btn btn-primary"
             type="button"
-            :disabled="tplSaving || !tplForm.name.trim() || !tplForm.stages.length"
+            :disabled="
+              tplSaving || !tplForm.name.trim() || !tplForm.stages.length
+            "
             @click="saveTemplate"
           >
             {{ tplSaving ? "保存中…" : "保存模板" }}
@@ -670,6 +812,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 
 import AppIcon from "@/components/AppIcon.vue";
 import NotifySettingsPanel from "@/components/NotifySettingsPanel.vue";
+import OverdueCleanupPanel from "@/components/OverdueCleanupPanel.vue";
 import UsefulLinksPanel from "@/components/UsefulLinksPanel.vue";
 import TodoRulesPanel from "@/components/todos/TodoRulesPanel.vue";
 import { api } from "@/api/client";
@@ -721,7 +864,6 @@ const tocGroups: TocGroup[] = [
     items: [
       { id: "sec-dict", title: "字段字典", icon: "list" },
       { id: "sec-stage", title: "工作流程阶段", icon: "route" },
-      { id: "sec-policy", title: "流转规则", icon: "settings" },
       { id: "sec-template", title: "流程模板", icon: "grid" },
     ],
   },
@@ -730,6 +872,7 @@ const tocGroups: TocGroup[] = [
     items: [
       { id: "sec-fee", title: "年费预警规则", icon: "clock" },
       { id: "sec-todo", title: "待办规则", icon: "checkbox" },
+      { id: "sec-cleanup", title: "逾期自动清理", icon: "trash" },
     ],
   },
   {
@@ -793,7 +936,6 @@ const feeForm = reactive({
 const feeSaving = ref(false);
 
 // 流转规则（管理员名单由后端按成员角色自动维护，前端不再展示；阶段→建议状态映射保留后端原值透传）
-const policySaving = ref(false);
 const policyForm = reactive({
   admins: [] as string[],
   allow_back: true,
@@ -813,7 +955,10 @@ function policySnapshot(): WorkflowPolicy {
 
 function policyComparable(value: WorkflowPolicy) {
   return JSON.stringify({
-    admins: [...value.admins].map((item) => item.trim()).filter(Boolean).sort(),
+    admins: [...value.admins]
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .sort(),
     allow_back: value.allow_back,
     require_note: value.require_note,
   });
@@ -831,30 +976,10 @@ function resetPolicy() {
   policyForm.stage_status_map = { ...snapshot.stage_status_map };
 }
 
-async function savePolicy() {
-  const admins = [...new Set(policyForm.admins.map((item) => item.trim()).filter(Boolean))];
-  policySaving.value = true;
-  try {
-    const saved = await api.updateWorkflowPolicy({
-      admins,
-      allow_back: policyForm.allow_back,
-      require_note: policyForm.require_note,
-      // 映射已不再在设置页配置，原值透传，避免清空后端已有的建议状态映射
-      stage_status_map: { ...(settings.value?.workflow_policy?.stage_status_map ?? {}) },
-    });
-    if (settings.value) settings.value.workflow_policy = saved;
-    resetPolicy();
-    await settingsStore.load(true);
-    ElMessage.success("流转规则已保存");
-  } catch (exc) {
-    ElMessage.error(exc instanceof Error ? exc.message : "保存失败");
-  } finally {
-    policySaving.value = false;
-  }
-}
-
 // 流程模板
-const templates = computed<WorkflowTemplate[]>(() => settings.value?.templates ?? []);
+const templates = computed<WorkflowTemplate[]>(
+  () => settings.value?.templates ?? [],
+);
 const systemStages = computed(() =>
   (settings.value?.dicts.stage ?? []).map((item) => item.name),
 );
@@ -939,7 +1064,9 @@ const dictNote = computed(() => {
 const childrenByKey = computed(() => {
   const map = new Map<string, EditableRow[]>();
   for (const child of centerRows.value) {
-    const parent = companyRows.value.find((item) => item.name === child.parent_name);
+    const parent = companyRows.value.find(
+      (item) => item.name === child.parent_name,
+    );
     const key = parent?.key ?? "__orphan__";
     const list = map.get(key) ?? [];
     list.push(child);
@@ -950,10 +1077,15 @@ const childrenByKey = computed(() => {
 function childrenOf(company: EditableRow): EditableRow[] {
   return childrenByKey.value.get(company.key) ?? [];
 }
-const orphanCenters = computed(() => childrenByKey.value.get("__orphan__") ?? []);
+const orphanCenters = computed(
+  () => childrenByKey.value.get("__orphan__") ?? [],
+);
 
 const stageSnapshot = computed(() => snapshot("stage"));
-const stageDirty = computed(() => !sameRows(stageRows.value, stageSnapshot.value));
+const stageDirty = computed(
+  () => !sameRows(stageRows.value, stageSnapshot.value),
+);
+const stageCardDirty = computed(() => stageDirty.value || policyDirty.value);
 
 const feeSnapshot = computed(() => ({
   enabled: settings.value?.annual_fee.enabled ?? true,
@@ -993,6 +1125,7 @@ function resetDict() {
 
 function resetStages() {
   stageRows.value = snapshot("stage");
+  resetPolicy();
 }
 
 function resetFee() {
@@ -1134,17 +1267,27 @@ async function saveDict() {
   }
   if (isCompany) {
     const names = new Set(companyRows.value.map((row) => row.name.trim()));
-    const orphans = centerRows.value.filter((row) => !names.has(row.parent_name));
+    const orphans = centerRows.value.filter(
+      (row) => !names.has(row.parent_name),
+    );
     if (orphans.length) {
-      ElMessage.warning(`有 ${orphans.length} 个二级公司未归属一级公司，请先选择所属公司`);
+      ElMessage.warning(
+        `有 ${orphans.length} 个二级公司未归属一级公司，请先选择所属公司`,
+      );
       return;
     }
   }
   dictSaving.value = true;
   try {
     if (isCompany) {
-      const companies = await api.updateDict("company", payloadOf(companyRows.value));
-      const centers = await api.updateDict("center", payloadOf(centerRows.value));
+      const companies = await api.updateDict(
+        "company",
+        payloadOf(companyRows.value),
+      );
+      const centers = await api.updateDict(
+        "center",
+        payloadOf(centerRows.value),
+      );
       if (settings.value) {
         settings.value.dicts.company = companies.items;
         settings.value.dicts.center = centers.items;
@@ -1152,7 +1295,10 @@ async function saveDict() {
       companyRows.value = companies.items.map(toEditable);
       centerRows.value = centers.items.map(toEditable);
     } else {
-      const result = await api.updateDict(dictTab.value, payloadOf(dictRows.value));
+      const result = await api.updateDict(
+        dictTab.value,
+        payloadOf(dictRows.value),
+      );
       if (settings.value) {
         settings.value.dicts[dictTab.value] = result.items;
       }
@@ -1182,10 +1328,28 @@ async function saveStages() {
       settings.value.dicts.stage = result.items;
     }
     stageRows.value = result.items.map(toEditable);
+    if (policyDirty.value) {
+      const admins = [
+        ...new Set(
+          policyForm.admins.map((item) => item.trim()).filter(Boolean),
+        ),
+      ];
+      const savedPolicy = await api.updateWorkflowPolicy({
+        admins,
+        allow_back: policyForm.allow_back,
+        require_note: policyForm.require_note,
+        stage_status_map: {
+          ...(settings.value?.workflow_policy?.stage_status_map ?? {}),
+        },
+      });
+      if (settings.value) settings.value.workflow_policy = savedPolicy;
+    }
     await settingsStore.load(true);
-    ElMessage.success("流程阶段已保存");
+    resetPolicy();
+    ElMessage.success("流程设置已保存");
   } catch (exc) {
     ElMessage.error(exc instanceof Error ? exc.message : "保存失败");
+    await load().catch(() => undefined);
   } finally {
     stageSaving.value = false;
   }
@@ -1516,7 +1680,10 @@ onBeforeUnmount(() => {
   color: var(--muted-strong);
   font-size: var(--fs-xs);
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
 .seg-tab:hover {
@@ -1617,7 +1784,9 @@ onBeforeUnmount(() => {
   color: var(--muted-strong);
   cursor: pointer;
   place-items: center;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
 }
 
 .icon-action:hover:not(:disabled) {
@@ -2021,13 +2190,6 @@ onBeforeUnmount(() => {
   }
 }
 
-.tpl-add-hint {
-  margin: 8px 0 0;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.5;
-}
-
 /* 模板对话框 */
 .tpl-form .field {
   display: flex;
@@ -2059,7 +2221,9 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: var(--surface-soft);
   cursor: grab;
-  transition: box-shadow 0.15s ease, opacity 0.15s ease;
+  transition:
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
 }
 
 .tpl-edit-row.dragging {
@@ -2099,7 +2263,6 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
-
 .btn-tiny {
   margin-left: auto;
   padding: 3px 9px;
@@ -2125,17 +2288,6 @@ onBeforeUnmount(() => {
   color: var(--ink);
   font-size: var(--fs-xs);
   font-weight: 700;
-}
-
-/* 独立流转规则卡片：rule-bar 不再需要顶部外边距 */
-.rule-bar-standalone {
-  margin-top: 0;
-  gap: 14px 40px;
-  padding: 14px 16px;
-}
-
-.rule-bar-standalone .rule-item {
-  min-width: 240px;
 }
 
 .rule-item {

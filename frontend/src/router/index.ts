@@ -89,6 +89,12 @@ const router = createRouter({
           meta: { title: "期限管理" },
         },
         {
+          path: "fees",
+          name: "fees",
+          component: () => import("@/views/FeesView.vue"),
+          meta: { title: "产权费用管理" },
+        },
+        {
           path: "team",
           name: "team",
           component: () => import("@/views/TeamView.vue"),

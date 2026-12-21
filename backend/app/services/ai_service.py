@@ -456,12 +456,14 @@ async def _call_model(
     return str(content).strip()
 
 
-async def complete(messages: list[dict], max_tokens: int = 8000) -> str:
+async def complete(
+    messages: list[dict], max_tokens: int = 8000, model: str | None = None
+) -> str:
     """通用模型调用：供导出分析等非对话场景复用。
 
     思考模型的 max_tokens 包含思考消耗，需留足余量避免 content 为空。
     """
-    return await _call_model(messages, max_tokens=max_tokens)
+    return await _call_model(messages, max_tokens=max_tokens, model=model)
 
 
 async def send_message(

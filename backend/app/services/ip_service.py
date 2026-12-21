@@ -1,8 +1,9 @@
+import calendar
 from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import Date, String, and_, case, cast, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auth import User, UserSession
@@ -290,6 +291,174 @@ ASSET_DATE_FIELDS = {
     "fee_due": None,  # 特殊处理：来自 Deadline 表（kind=年费缴纳）
 }
 
+# 列表「自定义排序」支持的字段：均为案件表普通列；年费金额来自期限派生值，不支持服务端排序
+ASSET_ORDER_FIELDS = {
+    "case_no": IpAsset.case_no,
+    "grant_no": IpAsset.grant_no,
+    "name": IpAsset.name,
+    "ip_type": IpAsset.ip_type,
+    "stage": IpAsset.stage,
+    "legal_status": IpAsset.legal_status,
+    "company": IpAsset.company,
+    "agency": IpAsset.agency,
+    "owner": IpAsset.owner,
+    "filed_on": IpAsset.filed_on,
+    "granted_on": IpAsset.granted_on,
+    "due_on": IpAsset.due_on,
+}
+
+
+def _asset_order_clauses(order_by: str, order_dir: str, sort_rules: str = "") -> list:
+    """自定义排序：支持按拖拽优先级的多字段排序；空字符串与 NULL 一律排在最后。"""
+    rules: list[tuple[object, str]] = []
+    if sort_rules:
+        try:
+            parsed = json.loads(sort_rules)
+            if isinstance(parsed, list):
+                for item in parsed[:8]:
+                    if not isinstance(item, dict):
+                        continue
+                    col = ASSET_ORDER_FIELDS.get(str(item.get("field", "")).strip())
+                    direction = "asc" if item.get("dir") == "asc" else "desc"
+                    if col is not None and all(c is not col for c, _ in rules):
+                        rules.append((col, direction))
+        except (ValueError, TypeError):
+            rules = []
+    if not rules:
+        col = ASSET_ORDER_FIELDS.get((order_by or "").strip())
+        if col is None:
+            return [IpAsset.filed_on.desc(), IpAsset.id.desc()]
+        rules = [(col, "asc" if (order_dir or "").lower() == "asc" else "desc")]
+
+    clauses: list = []
+    for col, direction in rules:
+        ordered = col.asc() if direction == "asc" else col.desc()
+        # 空值后置标志位：非空=0 排前，空串/NULL=1 排后
+        clauses.append(case((col == "", 1), (col.is_(None), 1), else_=0).asc())
+        clauses.append(ordered)
+    clauses.append(IpAsset.id.desc())
+    return clauses
+
+
+# 多维表格条件筛选：只允许案件表已知列，杜绝 SQL 注入与任意字段访问
+VIEW_FILTER_FIELDS = {
+    "name": IpAsset.name,
+    "case_no": IpAsset.case_no,
+    "ip_type": IpAsset.ip_type,
+    "company": IpAsset.company,
+    "center": IpAsset.center,
+    "agency": IpAsset.agency,
+    "first_inventor": IpAsset.first_inventor,
+    "inventors": IpAsset.inventors,
+    "application_no": IpAsset.application_no,
+    "grant_no": IpAsset.grant_no,
+    "stage": IpAsset.stage,
+    "legal_status": IpAsset.legal_status,
+    "owner": IpAsset.owner,
+    "due_on": IpAsset.due_on,
+    "filed_on": IpAsset.filed_on,
+    "granted_on": IpAsset.granted_on,
+    "note": IpAsset.note,
+}
+
+
+def _apply_view_conditions(stmt, conditions: str):
+    """应用多维表格式条件筛选（JSON），条件与分页/总数共用同一 stmt。"""
+    if not conditions:
+        return stmt
+    try:
+        payload = json.loads(conditions)
+    except (ValueError, TypeError):
+        return stmt
+    if not isinstance(payload, dict) or not isinstance(payload.get("conditions"), list):
+        return stmt
+    clauses = []
+    for item in payload["conditions"][:20]:
+        if not isinstance(item, dict):
+            continue
+        col = VIEW_FILTER_FIELDS.get(str(item.get("field", "")).strip())
+        op = str(item.get("op", "")).strip()
+        val = str(item.get("value", "") or "").strip()
+        if col is None:
+            continue
+        is_date = isinstance(col.type, Date)
+        if op == "empty":
+            clauses.append(or_(col.is_(None), col == ""))
+            continue
+        if op == "not_empty":
+            clauses.append(and_(col.is_not(None), col != ""))
+            continue
+        if not val:
+            continue
+        if is_date:
+            if val.startswith("preset:"):
+                today = date.today()
+                key = val[7:]
+                weekday = (today.weekday())  # 周一=0
+                start = end = None
+                if key == "today":
+                    start = end = today
+                elif key == "tomorrow":
+                    start = end = today + timedelta(days=1)
+                elif key == "yesterday":
+                    start = end = today - timedelta(days=1)
+                elif key == "this_week":
+                    start, end = today - timedelta(days=weekday), today + timedelta(days=6 - weekday)
+                elif key == "last_week":
+                    start, end = today - timedelta(days=weekday + 7), today - timedelta(days=weekday + 1)
+                elif key == "this_month":
+                    start = today.replace(day=1)
+                    end = start.replace(day=calendar.monthrange(start.year, start.month)[1])
+                elif key == "last_month":
+                    end = today.replace(day=1) - timedelta(days=1)
+                    start = end.replace(day=1)
+                elif key == "last_7_days":
+                    start, end = today - timedelta(days=6), today
+                elif key == "next_7_days":
+                    start, end = today, today + timedelta(days=6)
+                elif key == "last_30_days":
+                    start, end = today - timedelta(days=29), today
+                elif key == "next_30_days":
+                    start, end = today, today + timedelta(days=29)
+                if start and end:
+                    in_range = and_(col >= start, col <= end)
+                    clauses.append(or_(col.is_(None), ~in_range) if op == "neq" else in_range)
+                continue
+            day_val = val[5:] if val.startswith("date:") else val
+            try:
+                day = date.fromisoformat(day_val[:10])
+            except ValueError:
+                continue
+            if op == "eq":
+                clauses.append(col == day)
+            elif op == "neq":
+                clauses.append(or_(col.is_(None), col != day))
+            elif op == "gt":
+                clauses.append(col > day)
+            elif op == "lt":
+                clauses.append(col < day)
+            elif op == "contains":
+                clauses.append(cast(col, String).ilike(f"%{val}%"))
+            elif op == "not_contains":
+                clauses.append(or_(col.is_(None), cast(col, String).notilike(f"%{val}%")))
+        else:
+            if op == "eq":
+                clauses.append(col == val)
+            elif op == "neq":
+                clauses.append(or_(col.is_(None), col != val))
+            elif op == "gt":
+                clauses.append(col > val)
+            elif op == "lt":
+                clauses.append(col < val)
+            elif op == "contains":
+                clauses.append(col.ilike(f"%{val}%"))
+            elif op == "not_contains":
+                clauses.append(or_(col.is_(None), col.notilike(f"%{val}%")))
+    if not clauses:
+        return stmt
+    combined = or_(*clauses) if payload.get("logic") == "or" else and_(*clauses)
+    return stmt.where(combined)
+
 
 def _assets_stmt(
     search: str = "",
@@ -303,6 +472,7 @@ def _assets_stmt(
     date_field: str = "",
     date_from: date | None = None,
     date_to: date | None = None,
+    conditions: str = "",
 ):
     """案件列表与「全选列表」共用的筛选条件，保证两者口径一致。"""
     stmt = select(IpAsset)
@@ -351,7 +521,7 @@ def _assets_stmt(
                 stmt = stmt.where(col >= date_from)
             if date_to:
                 stmt = stmt.where(col <= date_to)
-    return stmt
+    return _apply_view_conditions(stmt, conditions)
 
 
 def list_asset_ids(
@@ -367,11 +537,12 @@ def list_asset_ids(
     date_field: str = "",
     date_from: date | None = None,
     date_to: date | None = None,
+    conditions: str = "",
 ) -> dict:
     """按当前筛选条件返回全部案件 ID（不分页），供批量处理「全选列表」跨页选择。"""
     stmt = _assets_stmt(
         search, stage, ip_type, company, center, owner, agency,
-        legal_status, date_field, date_from, date_to,
+        legal_status, date_field, date_from, date_to, conditions,
     )
     ids = session.scalars(
         stmt.with_only_columns(IpAsset.id).order_by(
@@ -397,17 +568,21 @@ def list_assets(
     date_field: str = "",
     date_from: date | None = None,
     date_to: date | None = None,
+    order_by: str = "",
+    order_dir: str = "desc",
+    conditions: str = "",
+    sort_rules: str = "",
 ) -> dict:
     stmt = _assets_stmt(
         search, stage, ip_type, company, center, owner, agency,
-        legal_status, date_field, date_from, date_to,
+        legal_status, date_field, date_from, date_to, conditions,
     )
     if asset_ids is not None:
         stmt = stmt.where(IpAsset.id.in_(asset_ids))
 
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = session.scalars(
-        stmt.order_by(IpAsset.filed_on.desc(), IpAsset.id.desc())
+        stmt.order_by(*_asset_order_clauses(order_by, order_dir, sort_rules))
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
@@ -2483,6 +2658,7 @@ def _member_dict(session: Session, user: User, workload: dict[str, int]) -> dict
         "active_sessions": auth_service.count_active_sessions(session, user.id),
         "dingtalk_bound": bool(getattr(user, "dingtalk_union_id", None)),
         "dingtalk_nick": getattr(user, "dingtalk_nick", "") or "",
+        "dingtalk_mobile": getattr(user, "dingtalk_mobile", "") or "",
         "temp_password_expires_at": (
             user.temp_password_expires_at.isoformat()
             if getattr(user, "temp_password_expires_at", None)
@@ -3271,6 +3447,7 @@ def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | No
         display_name=name,
         role=_user_role_label(payload.system_role),
         email=email,
+        dingtalk_mobile=(getattr(payload, "dingtalk_mobile", "") or "").strip(),
         job_title=roles[0] if roles else "",
         business_roles=",".join(roles),
         password_hash=auth_service.hash_password(initial_password),
@@ -3332,6 +3509,7 @@ def update_team_member(
     roles = _validate_role_names(session, payload.roles)
     user.display_name = name
     user.email = email
+    user.dingtalk_mobile = (getattr(payload, "dingtalk_mobile", "") or "").strip()
     user.job_title = roles[0] if roles else ""
     user.business_roles = ",".join(roles)
     user.role = new_role

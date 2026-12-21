@@ -145,6 +145,10 @@ class Task(Base):
     tags: Mapped[str] = mapped_column(Text, default="[]")
     note: Mapped[str] = mapped_column(Text, default="")
     manual_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    # --- 到期闹钟提醒：None=跟随通知设置默认规则；True/False=任务级覆盖 ---
+    reminder_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reminder_days_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reminder_time: Mapped[str] = mapped_column(String(5), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

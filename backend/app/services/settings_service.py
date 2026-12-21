@@ -3,6 +3,7 @@
 import json
 import re
 from copy import deepcopy
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
 from sqlalchemy import func, select
@@ -90,6 +91,15 @@ DEFAULT_ANNUAL_FEE = {
     "urgent_days": 7,
     "include_overdue": True,
     "notify_email": "",
+}
+
+# 逾期未处理记录自动清理：默认关闭，需管理员明确启用后每日执行
+OVERDUE_CLEANUP_KEY = "overdue_cleanup"
+DEFAULT_OVERDUE_CLEANUP = {
+    "enabled": False,
+    "overdue_days": 30,
+    "include_deadlines": True,
+    "include_todos": True,
 }
 
 WORKFLOW_POLICY_KEY = "workflow_policy"
@@ -583,6 +593,14 @@ def ensure_defaults(session: Session) -> None:
         session.add(
             SystemConfig(key=ANNUAL_FEE_KEY, value=json.dumps(DEFAULT_ANNUAL_FEE, ensure_ascii=False))
         )
+    cleanup_config = session.get(SystemConfig, OVERDUE_CLEANUP_KEY)
+    if cleanup_config is None:
+        session.add(
+            SystemConfig(
+                key=OVERDUE_CLEANUP_KEY,
+                value=json.dumps(DEFAULT_OVERDUE_CLEANUP, ensure_ascii=False),
+            )
+        )
     links_config = session.get(SystemConfig, USEFUL_LINKS_KEY)
     if links_config is None:
         session.add(
@@ -681,6 +699,62 @@ def update_annual_fee_rule(session: Session, rule: dict) -> dict:
         config.value = value
     session.commit()
     return get_annual_fee_rule(session)
+
+
+def get_overdue_cleanup(session: Session) -> dict:
+    """读取逾期自动清理规则；缺失或损坏时回退默认并逐键合并。"""
+    ensure_defaults(session)
+    config = session.get(SystemConfig, OVERDUE_CLEANUP_KEY)
+    if config is None:
+        return dict(DEFAULT_OVERDUE_CLEANUP)
+    try:
+        stored = json.loads(config.value)
+    except json.JSONDecodeError:
+        return dict(DEFAULT_OVERDUE_CLEANUP)
+    if not isinstance(stored, dict):
+        return dict(DEFAULT_OVERDUE_CLEANUP)
+    merged = dict(DEFAULT_OVERDUE_CLEANUP)
+    merged.update({key: stored[key] for key in DEFAULT_OVERDUE_CLEANUP if key in stored})
+    return merged
+
+
+def update_overdue_cleanup(session: Session, payload: dict) -> dict:
+    """保存逾期自动清理规则，校验天数范围与至少一项清理范围。"""
+    if not isinstance(payload, dict):
+        raise SettingsError("清理规则格式不正确")
+    try:
+        days = int(payload.get("overdue_days", DEFAULT_OVERDUE_CLEANUP["overdue_days"]))
+    except (TypeError, ValueError) as exc:
+        raise SettingsError("逾期天数必须是 1 到 365 之间的整数") from exc
+    if not 1 <= days <= 365:
+        raise SettingsError("逾期天数必须是 1 到 365 之间的整数")
+    cleaned = {
+        "enabled": bool(payload.get("enabled", False)),
+        "overdue_days": days,
+        "include_deadlines": bool(payload.get("include_deadlines", True)),
+        "include_todos": bool(payload.get("include_todos", True)),
+    }
+    if not cleaned["include_deadlines"] and not cleaned["include_todos"]:
+        raise SettingsError("请至少选择清理期限或待办中的一项")
+    value = json.dumps(cleaned, ensure_ascii=False)
+    config = session.get(SystemConfig, OVERDUE_CLEANUP_KEY)
+    if config is None:
+        session.add(SystemConfig(key=OVERDUE_CLEANUP_KEY, value=value))
+    else:
+        config.value = value
+    session.commit()
+    return get_overdue_cleanup(session)
+
+
+def overdue_cutoff(rule: dict, today: date | None = None) -> date:
+    """计算清理临界日期：截止日期 <= 该日期即视为逾期达到设定天数。"""
+    today = today or date.today()
+    days = rule.get("overdue_days", DEFAULT_OVERDUE_CLEANUP["overdue_days"])
+    try:
+        days = max(1, min(365, int(days)))
+    except (TypeError, ValueError):
+        days = DEFAULT_OVERDUE_CLEANUP["overdue_days"]
+    return today - timedelta(days=days)
 
 
 def get_workflow_policy(session: Session) -> dict:
@@ -939,6 +1013,7 @@ def get_settings(session: Session) -> dict:
     return {
         "dicts": {group: _dict_payload(session, group) for group in DICT_GROUPS},
         "annual_fee": get_annual_fee_rule(session),
+        "overdue_cleanup": get_overdue_cleanup(session),
         "templates": list_templates(session),
         "workflow_policy": get_workflow_policy(session),
         "useful_links": get_useful_links(session),

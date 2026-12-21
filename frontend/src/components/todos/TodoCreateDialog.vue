@@ -59,6 +59,33 @@
       <el-form-item label="备注">
         <el-input v-model="form.note" type="textarea" :rows="2" placeholder="补充说明（可选）" />
       </el-form-item>
+      <el-form-item label="到期提醒">
+        <div class="alarm-box">
+          <el-select v-model="alarmMode" :disabled="!form.due_on" style="width: 160px">
+            <el-option label="跟随系统默认" value="default" />
+            <el-option label="开启（自定义）" value="on" />
+            <el-option label="关闭" value="off" />
+          </el-select>
+          <template v-if="alarmMode === 'on'">
+            <el-select v-model="form.reminder_days_before" style="width: 120px">
+              <el-option label="当天" :value="0" />
+              <el-option label="提前 1 天" :value="1" />
+              <el-option label="提前 3 天" :value="3" />
+              <el-option label="提前 7 天" :value="7" />
+            </el-select>
+            <el-time-select
+              v-model="form.reminder_time"
+              start="00:00"
+              step="00:30"
+              end="23:30"
+              style="width: 110px"
+            />
+          </template>
+          <span class="alarm-hint" :class="{ warn: alarmMode === 'on' && !form.due_on }">
+            {{ alarmHint }}
+          </span>
+        </div>
+      </el-form-item>
     </el-form>
     <template #footer>
       <button class="btn" type="button" @click="$emit('close')">取消</button>
@@ -70,7 +97,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { api } from "@/api/client";
 import type { TodoCreateInput, TodoTag } from "@/types/todo";
 
@@ -93,8 +120,21 @@ const form = reactive<TodoCreateInput>({
   due_on: undefined,
   tags: [],
   note: "",
+  reminder_enabled: null,
+  reminder_days_before: 0,
+  reminder_time: "09:00",
 });
 const assets = ref<{ id: number; name: string; case_no: string }[]>([]);
+
+type AlarmMode = "default" | "on" | "off";
+const alarmMode = ref<AlarmMode>("default");
+
+const alarmHint = computed(() => {
+  if (!form.due_on) return "设置内部截止日后才可配置提醒";
+  if (alarmMode.value === "default") return "按通知设置中的默认规则提醒";
+  if (alarmMode.value === "off") return "不再按指定时刻提醒";
+  return "到点在群里推送一条「到期提醒」，只推一次";
+});
 
 watch(
   () => props.modelValue,
@@ -108,6 +148,10 @@ watch(
       form.due_on = undefined;
       form.tags = [];
       form.note = "";
+      form.reminder_enabled = null;
+      form.reminder_days_before = 0;
+      form.reminder_time = "09:00";
+      alarmMode.value = "default";
       loadAssets();
     }
   },
@@ -129,7 +173,17 @@ async function loadAssets() {
 
 function submit() {
   if (!form.title.trim()) return;
-  emit("submit", { ...form });
+  const payload: TodoCreateInput = { ...form };
+  if (alarmMode.value === "on") {
+    payload.reminder_enabled = true;
+    payload.reminder_days_before = form.reminder_days_before ?? 0;
+    payload.reminder_time = form.reminder_time || "09:00";
+  } else if (alarmMode.value === "off") {
+    payload.reminder_enabled = false;
+  } else {
+    payload.reminder_enabled = null;
+  }
+  emit("submit", payload);
 }
 </script>
 
@@ -146,6 +200,22 @@ function submit() {
 .form-row :deep(.el-select),
 .form-row :deep(.el-date-editor) {
   width: 100% !important;
+}
+.alarm-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.alarm-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+}
+.alarm-hint.warn {
+  color: var(--red-ink);
 }
 .btn {
   display: inline-flex;

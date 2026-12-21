@@ -109,6 +109,52 @@
           </div>
         </div>
       </div>
+
+      <!-- 到期闹钟提醒 -->
+      <div class="notify-block">
+        <div class="notify-block-head">
+          <div>
+            <h3 class="notify-block-title">到期闹钟提醒</h3>
+            <p class="block-desc">在指定时刻精确推送一条「到期提醒」，到点只推一次；未单独设置的期限与待办沿用这里的默认规则。</p>
+          </div>
+          <el-switch v-model="policy.alarm_enabled" size="small" @change="savePolicy" />
+        </div>
+        <div class="policy-grid">
+          <label class="policy-field">
+            <span class="policy-label">默认提醒时机</span>
+            <el-select v-model="alarmDaysText" :disabled="!policy.alarm_enabled" style="width: 100%">
+              <el-option
+                v-for="option in ALARM_DAYS_OPTIONS"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <span class="policy-desc">默认在截止日的当天或提前若干天提醒</span>
+          </label>
+          <label class="policy-field">
+            <span class="policy-label">默认提醒时刻</span>
+            <el-time-select
+              v-model="policy.alarm_time"
+              start="00:00"
+              step="00:30"
+              end="23:30"
+              :disabled="!policy.alarm_enabled"
+              style="width: 100%"
+            />
+            <span class="policy-desc">到点即推送，例如当天 09:00</span>
+          </label>
+          <div class="policy-field">
+            <span class="policy-label">在群里 @负责人</span>
+            <el-switch
+              v-model="policy.alarm_at_assignee"
+              size="small"
+              :disabled="!policy.alarm_enabled"
+            />
+            <span class="policy-desc">按成员的钉钉手机号圈人，需在人员管理中填写</span>
+          </div>
+        </div>
+      </div>
       </section>
 
       <!-- 卡片二：待推送内容 -->
@@ -317,6 +363,25 @@ const policy = reactive<NotifyPolicy>({
   deadline_days: 7,
   include_overdue: true,
   review_enabled: true,
+  alarm_enabled: true,
+  alarm_days_before: 0,
+  alarm_time: "09:00",
+  alarm_at_assignee: true,
+});
+
+const ALARM_DAYS_OPTIONS = [
+  { value: "0", label: "当天" },
+  { value: "1", label: "提前 1 天" },
+  { value: "2", label: "提前 2 天" },
+  { value: "3", label: "提前 3 天" },
+  { value: "5", label: "提前 5 天" },
+  { value: "7", label: "提前 7 天" },
+];
+const alarmDaysText = computed({
+  get: () => String(policy.alarm_days_before),
+  set: (value: string) => {
+    policy.alarm_days_before = Number(value);
+  },
 });
 
 const dialogVisible = ref(false);

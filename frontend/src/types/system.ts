@@ -45,6 +45,22 @@ export interface AnnualFeeRule {
   notify_email: string;
 }
 
+export interface OverdueCleanupRule {
+  enabled: boolean;
+  overdue_days: number;
+  include_deadlines: boolean;
+  include_todos: boolean;
+}
+
+export interface OverdueCleanupConfig extends OverdueCleanupRule {
+  preview: {
+    cutoff: string;
+    deadlines: number;
+    todos: number;
+    total: number;
+  };
+}
+
 export interface WorkflowTemplate {
   id: number;
   name: string;
@@ -109,6 +125,7 @@ export interface LifecycleChartConfig {
 export interface SystemSettings {
   dicts: Record<DictGroup, DictOption[]>;
   annual_fee: AnnualFeeRule;
+  overdue_cleanup?: OverdueCleanupRule;
   templates: WorkflowTemplate[];
   workflow_policy: WorkflowPolicy;
   useful_links: UsefulLinkGroup[];

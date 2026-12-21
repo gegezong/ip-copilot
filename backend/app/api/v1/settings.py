@@ -6,13 +6,14 @@ from app.schemas.system import (
     AnnualFeeRule,
     DictGroupUpdate,
     DICT_GROUPS,
+    OverdueCleanupRule,
     TemplateCreate,
     TemplateUpdate,
     UsefulLinksUpdate,
     WorkflowPolicy,
     LifecycleChartUpdate,
 )
-from app.services import ip_service, settings_service
+from app.services import ip_service, overdue_cleanup_service, settings_service
 from app.services.settings_service import SettingsError
 
 router = APIRouter(tags=["settings"])
@@ -71,6 +72,29 @@ def update_annual_fee(payload: AnnualFeeRule, db: Session = Depends(get_db)) -> 
 @router.get("/settings/todo-rules")
 def read_todo_rules(db: Session = Depends(get_db)) -> dict:
     return settings_service.get_todo_rules(db)
+
+
+@router.get("/settings/overdue-cleanup")
+def read_overdue_cleanup(db: Session = Depends(get_db)) -> dict:
+    rule = settings_service.get_overdue_cleanup(db)
+    return {**rule, "preview": overdue_cleanup_service.preview(db, rule)}
+
+
+@router.put("/settings/overdue-cleanup")
+def update_overdue_cleanup(
+    payload: OverdueCleanupRule, db: Session = Depends(get_db)
+) -> dict:
+    try:
+        rule = settings_service.update_overdue_cleanup(db, payload.model_dump())
+    except SettingsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {**rule, "preview": overdue_cleanup_service.preview(db, rule)}
+
+
+@router.post("/settings/overdue-cleanup/run")
+def run_overdue_cleanup(db: Session = Depends(get_db)) -> dict:
+    """管理员手动立即执行一次清理（按当前配置的天数与范围）。"""
+    return overdue_cleanup_service.run(db)
 
 
 @router.put("/settings/todo-rules")

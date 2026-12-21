@@ -127,26 +127,16 @@
         </div>
       </template>
 
-      <div v-if="totalPages > 1" class="pager">
-        <button
-          type="button"
-          class="btn btn-ghost btn-small"
-          :disabled="page <= 1"
-          @click="goPage(page - 1)"
-        >
-          上一页
-        </button>
-        <span class="pager-info">
-          第 {{ page }} / {{ totalPages }} 页 · 每页 {{ pageSize }} 条
-        </span>
-        <button
-          type="button"
-          class="btn btn-ghost btn-small"
-          :disabled="page >= totalPages"
-          @click="goPage(page + 1)"
-        >
-          下一页
-        </button>
+      <div class="pager">
+        <span class="pager-info">共 {{ total }} 条</span>
+        <TablePager
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          :page-size-options="pageSizeOptions"
+          @page-change="goPage"
+          @size-change="onPageSizeChange"
+        />
       </div>
     </section>
   </div>
@@ -156,12 +146,15 @@
 import { computed, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import AppIcon from "@/components/AppIcon.vue";
+import TablePager from "@/components/TablePager.vue";
 import { api } from "@/api/client";
 import type { ActivityCategory, ActivityItem } from "@/types/ip";
 import { parseServerDateTime } from "@/utils/format";
 
 const CATEGORY_ORDER: ActivityCategory[] = ["案件", "流程", "待办", "期限", "系统"];
-const pageSize = 20;
+const pageSizeOptions = [10, 20, 50, 100];
+const savedPageSize = Number(localStorage.getItem("ipc_activities_page_size"));
+const pageSize = ref(pageSizeOptions.includes(savedPageSize) ? savedPageSize : 20);
 
 const loading = ref(true);
 const error = ref(false);
@@ -189,7 +182,7 @@ const tabs = computed(() => {
   ];
 });
 
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 const hasFilters = computed(
   () =>
     !!category.value ||
@@ -276,7 +269,7 @@ async function load() {
       date_from: dateRange.value?.[0] ?? "",
       date_to: dateRange.value?.[1] ?? "",
       page: page.value,
-      page_size: pageSize,
+      page_size: pageSize.value,
     });
     items.value = res.items;
     total.value = res.total;
@@ -321,6 +314,13 @@ function resetFilters() {
 function goPage(target: number) {
   if (target < 1 || target > totalPages.value || target === page.value) return;
   page.value = target;
+  load();
+}
+
+function onPageSizeChange(size: number) {
+  pageSize.value = size;
+  localStorage.setItem("ipc_activities_page_size", String(size));
+  page.value = 1;
   load();
 }
 
@@ -630,7 +630,7 @@ onMounted(load);
 .pager {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 12px;
   margin-top: 14px;
   padding-top: 12px;

@@ -21,7 +21,7 @@ from app.integrations.base import (
     OutboundMessage,
     build_provider,
 )
-from app.models.ip import Activity, Deadline, IpAsset, ReviewItem, Task
+from app.models.ip import Activity, IpAsset, Task
 from app.models.notify import NotifyChannel, NotifyDelivery
 from app.models.system import SystemConfig
 
@@ -33,12 +33,18 @@ DEFAULT_POLICY = {
     "deadline_days": 7,
     "include_overdue": True,
     "review_enabled": True,
+    # 到期闹钟提醒：按具体时刻精确推送，与常规的每日汇总提醒互不影响
+    "alarm_enabled": True,
+    "alarm_days_before": 0,
+    "alarm_time": "09:00",
+    "alarm_at_assignee": True,
 }
 
 EVENT_LABELS = {
     "deadline_due": "期限即将到期",
     "deadline_overdue": "期限已逾期",
     "review_pending": "待复核事项",
+    "alarm": "到期提醒",
 }
 
 
@@ -230,6 +236,163 @@ def _link_url(path: str = "/todos") -> str:
     return f"{base}{path}" if base else ""
 
 
+# ---------- 到期闹钟提醒 ----------
+
+
+def _parse_alarm_time(value: str | None) -> tuple[int, int]:
+    """把 HH:MM 解析成 (hour, minute)；非法值回退 09:00。"""
+    value = (value or "").strip()
+    try:
+        hour_s, minute_s = value.split(":", 1)
+        hour, minute = int(hour_s), int(minute_s)
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return hour, minute
+    except (ValueError, AttributeError):
+        pass
+    return 9, 0
+
+
+def _effective_alarm_rule(task: Task, policy: dict) -> tuple[int, str] | None:
+    """合并系统默认与任务级配置，返回 (days_before, time)；返回 None 表示不提醒。
+
+    任务级 reminder_enabled 优先：True/False 直接生效，None 跟随系统默认。
+    """
+    if task.reminder_enabled is False:
+        return None
+    if task.reminder_enabled is True:
+        days = task.reminder_days_before if task.reminder_days_before is not None else 0
+        return days, task.reminder_time or "09:00"
+    if not policy.get("alarm_enabled", True):
+        return None
+    return int(policy.get("alarm_days_before", 0) or 0), str(policy.get("alarm_time") or "09:00")
+
+
+def _assignee_mobiles(session: Session, task: Task, asset_owner: str) -> list[str]:
+    """提醒对象（跟进人，缺省用案件负责人）的钉钉手机号列表。"""
+    from app.models.auth import User
+
+    target = (task.assignee or asset_owner or "").strip()
+    if not target:
+        return []
+    user = session.scalar(select(User).where(User.display_name == target).limit(1))
+    mobile = (getattr(user, "dingtalk_mobile", "") or "").strip() if user else ""
+    return [mobile] if mobile else []
+
+
+def collect_alarm_events(
+    session: Session, policy: dict | None = None, now: datetime | None = None
+) -> list[dict]:
+    """计算已到触发时刻、尚未推送的到期闹钟事件。
+
+    与 collect_events 的每日汇总不同：闹钟按具体时刻精确触发，
+    ref_key 带触发时刻（不含日期），同一条提醒终身只推一次；
+    待办修改提醒规则后会生成新的 ref_key，按新规则重新提醒。
+    """
+    policy = policy or get_policy(session)
+    now = now or datetime.now()
+    asset_info = _asset_info(session)
+    open_statuses = ("待处理", "处理中", "待复核", "稍后处理")
+    rows = session.scalars(
+        select(Task)
+        .where(Task.due_on.is_not(None), Task.status.in_(open_statuses))
+        .order_by(Task.due_on.asc())
+    ).all()
+
+    events: list[dict] = []
+    for task in rows:
+        if task.source_type == "review":
+            # 复核事项走每日汇总推送，避免同一事项重复打扰
+            continue
+        rule = _effective_alarm_rule(task, policy)
+        if rule is None:
+            continue
+        days_before, alarm_time = rule
+        hour, minute = _parse_alarm_time(alarm_time)
+        remind_date = task.due_on - timedelta(days=days_before)
+        remind_at = datetime.combine(remind_date, datetime.min.time()).replace(
+            hour=hour, minute=minute
+        )
+        if remind_at > now:
+            continue
+        name, case_no, owner = asset_info.get(task.asset_id, ("", "", ""))
+        days_text = (
+            "今天到期"
+            if task.due_on == remind_at.date()
+            else f"{task.due_on.isoformat()}（{(task.due_on - remind_at.date()).days} 天后）"
+        )
+        body = (
+            f"- 事项：{task.title}\n"
+            f"- 案件：{name or '未关联'}（{case_no or '无案号'}）\n"
+            f"- 负责人：{task.assignee or owner or '待分配'}\n"
+            f"- 截止：{days_text}"
+        )
+        events.append(
+            {
+                "event": "alarm",
+                "event_label": EVENT_LABELS["alarm"],
+                "ref_key": f"alarm:{task.id}:{remind_at.strftime('%Y-%m-%d %H:%M')}",
+                "title": f"到期提醒：{task.title}",
+                "body": body,
+                "asset_id": task.asset_id,
+                "link_path": f"/todos?id={task.id}",
+                "at_mobiles": (
+                    _assignee_mobiles(session, task, owner)
+                    if policy.get("alarm_at_assignee", True)
+                    else []
+                ),
+            }
+        )
+    return events
+
+
+def dispatch_alarm_reminders(session: Session, now: datetime | None = None) -> dict:
+    """只投递到期闹钟事件；由后台循环每分钟调用，与常规 dispatch 解耦。"""
+    policy = get_policy(session)
+    empty = {"events": 0, "sent": 0, "failed": 0, "skipped": 0, "items": []}
+    if not policy.get("enabled", True) or not policy.get("alarm_enabled", True):
+        return {**empty, "enabled": False}
+
+    channels = [
+        row
+        for row in session.scalars(select(NotifyChannel).order_by(NotifyChannel.id.asc())).all()
+        if row.enabled
+    ]
+    events = collect_alarm_events(session, policy, now)
+    if not channels or not events:
+        return {**empty, "enabled": True, "events": len(events), "channels": len(channels)}
+
+    summary = {"sent": 0, "failed": 0, "skipped": 0}
+    details: list[dict] = []
+    for channel in channels:
+        channel_error = ""
+        for event in events:
+            if channel_error:
+                summary["skipped"] += 1
+                continue
+            status, error = _deliver(session, channel, event)
+            summary[status] += 1
+            if status == "failed":
+                channel_error = error
+            if status != "skipped":
+                details.append(
+                    {
+                        "channel": channel.name,
+                        "event": event["event_label"],
+                        "title": event["title"],
+                        "status": status,
+                        "error": error,
+                    }
+                )
+    session.commit()
+    return {
+        "enabled": True,
+        "events": len(events),
+        "channels": len(channels),
+        **summary,
+        "items": details[:50],
+    }
+
+
 # ---------- 投递 ----------
 
 
@@ -247,6 +410,7 @@ def _deliver(session: Session, channel: NotifyChannel, event: dict) -> tuple[str
     message = OutboundMessage(
         title=event["title"], body=event["body"],
         link_url=_link_url(event.get("link_path", "/todos")),
+        at_mobiles=event.get("at_mobiles") or [],
     )
     attempts = (existing.attempts if existing else 0) + 1
     try:

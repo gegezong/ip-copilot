@@ -71,6 +71,10 @@ def list_assets(
     date_to: date | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=200),
+    order_by: str = Query("", max_length=32),
+    order_dir: str = Query("desc", pattern="^(asc|desc)$"),
+    conditions: str = Query("", max_length=4000),
+    sort_rules: str = Query("", max_length=2000),
     db: Session = Depends(get_db),
 ) -> dict:
     return ip_service.list_assets(
@@ -88,6 +92,10 @@ def list_assets(
         date_to=date_to,
         page=page,
         page_size=page_size,
+        order_by=order_by,
+        order_dir=order_dir,
+        conditions=conditions,
+        sort_rules=sort_rules,
     )
 
 
@@ -104,6 +112,7 @@ def list_asset_ids(
     date_field: str = "",
     date_from: date | None = None,
     date_to: date | None = None,
+    conditions: str = Query("", max_length=4000),
     db: Session = Depends(get_db),
 ) -> dict:
     """按当前筛选条件返回全部案件 ID（不分页），供批量处理「全选列表」使用。
@@ -123,6 +132,7 @@ def list_asset_ids(
         date_field=date_field,
         date_from=date_from,
         date_to=date_to,
+        conditions=conditions,
     )
 
 
