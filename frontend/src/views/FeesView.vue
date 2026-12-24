@@ -619,6 +619,7 @@ import type {
   FeeType,
 } from "@/types/fee";
 import { formatMoney } from "@/utils/format";
+import { requestNoticeRefresh } from "@/utils/notifications";
 import {
   emptyViewFilter,
   matchViewFilter,
@@ -715,6 +716,7 @@ async function loadAll(keepYear = true) {
       const nowYear = new Date().getFullYear();
       selectedYear.value = years.value.includes(nowYear) ? nowYear : years.value[0];
     }
+    requestNoticeRefresh();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "费用数据加载失败");
   } finally {

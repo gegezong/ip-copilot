@@ -2,6 +2,7 @@ import { acceptHMRUpdate, defineStore } from "pinia";
 import { ElMessage } from "element-plus";
 
 import { todoApi, type TodoQuery } from "@/api/client";
+import { requestNoticeRefresh } from "@/utils/notifications";
 import type {
   TodoBatchInput,
   TodoCountSet,
@@ -102,6 +103,8 @@ export const useTodosStore = defineStore("todos", {
           this.detail = null;
         }
         if (this.currentId) await this.loadDetail(this.currentId);
+        // 待办变化后通知铃铛立即刷新未读角标与提醒列表
+        requestNoticeRefresh();
       } catch (error) {
         this.error = errMessage(error, "待办加载失败");
         this.items = [];

@@ -538,6 +538,7 @@ import { api } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
 import type { AssetBrief, DeadlineItem } from "@/types/ip";
 import { dayNumber, formatMoney, weekday } from "@/utils/format";
+import { requestNoticeRefresh } from "@/utils/notifications";
 
 const route = useRoute();
 const router = useRouter();
@@ -844,6 +845,8 @@ function shorten(title: string): string {
 
 async function load() {
   data.value = await api.deadlines(scope.value, category.value);
+  // 期限变化后通知铃铛立即刷新未读角标与提醒列表
+  requestNoticeRefresh();
 }
 
 function openAsset(item: DeadlineItem) {
@@ -1084,6 +1087,14 @@ watch(
   },
 );
 
+// 通知面板等入口在期限页内再次跳转到另一条期限时，同样定位并高亮
+watch(
+  () => route.query.focus,
+  () => {
+    void applyFocusQuery();
+  },
+);
+
 function selectDay(cell: { inMonth: boolean; date: string; items: DeadlineItem[] }) {
   if (!cell.inMonth) return;
   selectedDay.value = selectedDay.value === cell.date ? "" : cell.date;
@@ -1120,7 +1131,12 @@ async function applyFocusQuery() {
   const raw = route.query.focus;
   const id = Number(typeof raw === "string" ? raw : "");
   if (!Number.isInteger(id) || id <= 0) return;
-  const item = allItems.value.find((row) => row.id === id);
+  let item = allItems.value.find((row) => row.id === id);
+  if (!item) {
+    // 可能刚通过路由切换了分类 / 范围，等最新数据回来后再定位
+    await load();
+    item = allItems.value.find((row) => row.id === id);
+  }
   if (!item) return;
   const dueDay = item.due_on.slice(0, 10);
   if (view.value === "calendar") {

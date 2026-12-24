@@ -101,6 +101,7 @@
         </form>
 
         <div class="top-actions">
+          <NotificationBell />
           <div class="user-wrap">
             <button
               class="user"
@@ -344,6 +345,7 @@ import {
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "./AppIcon.vue";
+import NotificationBell from "./NotificationBell.vue";
 import { api, authApi, todoApi, type AuthSessionItem } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
 import { breadcrumbTrail, type Crumb } from "@/utils/breadcrumb";
@@ -969,7 +971,7 @@ onMounted(async () => {
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 12px;
   min-width: 220px;
   justify-content: flex-end;
 }

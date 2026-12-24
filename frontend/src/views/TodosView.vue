@@ -120,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import TodoSidebar from "@/components/todos/TodoSidebar.vue";
@@ -171,6 +171,20 @@ onMounted(async () => {
     if (store.items.some((item) => item.id === id)) store.setCurrent(id);
   }
 });
+
+// 通知面板等入口在待办页内再次跳转到另一条待办时，切换到全部视图并选中
+watch(
+  () => route.query.id,
+  async (value) => {
+    const id = Number(typeof value === "string" ? value : "");
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (!store.items.some((item) => item.id === id)) {
+      store.view = "all";
+      await store.refresh();
+    }
+    if (store.items.some((item) => item.id === id)) store.setCurrent(id);
+  },
+);
 
 function onFilter(patch: Record<string, string>) {
   store.setFilter(patch);
