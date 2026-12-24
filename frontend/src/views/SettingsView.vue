@@ -105,82 +105,160 @@
               <span class="row-note">{{ dictNote }}</span>
             </div>
 
-            <!-- 列表字段：内置列开关/排序/改名 + 自定义列启停/删除，统一一块管理 -->
+            <!-- 列表字段：概览筛选 + 分组折叠 + 双列紧凑卡片，保留全部编辑能力 -->
             <template v-if="dictTab === 'columns'">
-              <ul class="opt-list column-list">
-                <li
-                  v-for="(row, index) in columnRows"
-                  :key="row.key || `new-${index}`"
-                  class="opt-row column-row"
-                  :class="{ 'is-hidden': !row.visible, 'is-custom': !row.builtin }"
-                >
-                  <span class="opt-index">{{ index + 1 }}</span>
-                  <span
-                    class="field-swatch"
-                    :class="row.builtin ? 'swatch-builtin' : 'swatch-custom'"
-                    :title="row.builtin ? '内置字段' : '自定义字段'"
-                  >
-                    <AppIcon :name="row.builtin ? 'list' : 'plus'" :size="12" />
+              <div class="column-overview">
+                <div class="column-stats">
+                  <span class="col-stat">
+                    <strong>{{ columnStats.total }}</strong> 个字段
                   </span>
-                  <el-input
-                    v-model="row.label"
-                    size="small"
-                    class="opt-name col-label"
-                    placeholder="字段显示名称"
-                    maxlength="32"
-                  />
-                  <span
-                    class="opt-usage"
-                    :class="{ used: row.visible }"
-                  >
-                    {{ row.visible ? "显示中" : "已隐藏" }} ·
-                    {{ row.builtin ? "内置" : "自定义" }}
+                  <span class="col-stat-dot" aria-hidden="true"></span>
+                  <span class="col-stat used">
+                    <strong>{{ columnStats.visible }}</strong> 显示中
                   </span>
-                  <el-switch
-                    v-model="row.visible"
-                    size="small"
-                    :disabled="row.fixed"
-                  />
-                  <div class="stage-move">
+                  <span class="col-stat-dot" aria-hidden="true"></span>
+                  <span class="col-stat">
+                    <strong>{{ columnStats.hidden }}</strong> 已隐藏
+                  </span>
+                  <span v-if="columnStats.custom" class="col-stat-dot" aria-hidden="true"></span>
+                  <span v-if="columnStats.custom" class="col-stat custom">
+                    <strong>{{ columnStats.custom }}</strong> 自定义
+                  </span>
+                </div>
+                <div class="column-tools">
+                  <div class="column-filters" role="group" aria-label="字段状态筛选">
                     <button
-                      class="icon-action"
+                      v-for="item in columnFilterOptions"
+                      :key="item.key"
+                      class="col-filter"
+                      :class="{ active: columnFilter === item.key }"
                       type="button"
-                      :disabled="index === 0"
-                      title="上移"
-                      @click="moveColumn(index, -1)"
+                      @click="columnFilter = item.key"
                     >
-                      <AppIcon
-                        name="chevron-down"
-                        :size="15"
-                        :stroke-width="2.6"
-                        class="flip"
-                      />
-                    </button>
-                    <button
-                      class="icon-action"
-                      type="button"
-                      :disabled="index === columnRows.length - 1"
-                      title="下移"
-                      @click="moveColumn(index, 1)"
-                    >
-                      <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" />
+                      {{ item.label }}
                     </button>
                   </div>
-                  <button
-                    v-if="!row.builtin"
-                    class="icon-action"
-                    type="button"
-                    title="删除自定义字段"
-                    @click="removeColumnRow(index)"
+                  <el-input
+                    v-model="columnSearch"
+                    size="small"
+                    class="column-search"
+                    placeholder="搜索字段名"
+                    clearable
                   >
-                    <AppIcon name="trash" :size="14" />
-                  </button>
-                  <span v-else-if="row.fixed" class="column-fixed-hint">固定</span>
-                </li>
-                <li v-if="!columnRows.length" class="opt-empty">
-                  暂无列表字段，点击「创建字段」新增。
-                </li>
-              </ul>
+                    <template #prefix>
+                      <AppIcon name="search" :size="13" />
+                    </template>
+                  </el-input>
+                </div>
+              </div>
+
+              <div
+                v-for="group in columnGroups"
+                :key="group.key"
+                class="column-group"
+              >
+                <button
+                  class="column-group-head"
+                  type="button"
+                  :aria-expanded="!columnGroupCollapsed[group.key]"
+                  @click="columnGroupCollapsed[group.key] = !columnGroupCollapsed[group.key]"
+                >
+                  <AppIcon
+                    name="chevron-down"
+                    :size="14"
+                    class="group-chevron"
+                    :class="{ collapsed: columnGroupCollapsed[group.key] }"
+                  />
+                  <span class="group-title">{{ group.title }}</span>
+                  <span class="group-count">{{ group.entries.length }}</span>
+                  <span class="group-hint">{{ group.hint }}</span>
+                </button>
+                <div v-if="!columnGroupCollapsed[group.key]" class="column-grid">
+                  <div
+                    v-for="entry in group.entries"
+                    :key="entry.row.key || `new-${entry.index}`"
+                    class="column-tile"
+                    :class="{
+                      'is-hidden': !entry.row.visible,
+                      'is-custom': !entry.row.builtin,
+                    }"
+                  >
+                    <span class="opt-index">{{ String(entry.index + 1).padStart(2, "0") }}</span>
+                    <span
+                      class="field-swatch"
+                      :class="entry.row.builtin ? 'swatch-builtin' : 'swatch-custom'"
+                      :title="entry.row.builtin ? '内置字段' : '自定义字段'"
+                    >
+                      <AppIcon
+                        :name="columnSwatchIcon(entry.row)"
+                        :size="12"
+                      />
+                    </span>
+                    <el-input
+                      v-model="entry.row.label"
+                      size="small"
+                      class="col-label"
+                      placeholder="字段显示名称"
+                      maxlength="32"
+                    />
+                    <span
+                      class="col-status"
+                      :class="entry.row.visible ? 'is-on' : 'is-off'"
+                    >
+                      {{ entry.row.visible ? "显示中" : "已隐藏" }}
+                    </span>
+                    <el-switch
+                      v-model="entry.row.visible"
+                      size="small"
+                      :disabled="entry.row.fixed"
+                    />
+                    <div class="stage-move">
+                      <button
+                        class="icon-action"
+                        type="button"
+                        :disabled="entry.index === 0"
+                        title="上移"
+                        @click="moveColumn(entry.index, -1)"
+                      >
+                        <AppIcon
+                          name="chevron-down"
+                          :size="14"
+                          :stroke-width="2.6"
+                          class="flip"
+                        />
+                      </button>
+                      <button
+                        class="icon-action"
+                        type="button"
+                        :disabled="entry.index === columnRows.length - 1"
+                        title="下移"
+                        @click="moveColumn(entry.index, 1)"
+                      >
+                        <AppIcon name="chevron-down" :size="14" :stroke-width="2.6" />
+                      </button>
+                    </div>
+                    <button
+                      v-if="!entry.row.builtin"
+                      class="icon-action"
+                      type="button"
+                      title="删除自定义字段"
+                      @click="removeColumnRow(entry.index)"
+                    >
+                      <AppIcon name="trash" :size="13" />
+                    </button>
+                    <span v-else-if="entry.row.fixed" class="column-fixed-hint" title="列表首列固定">
+                      <AppIcon name="lock" :size="11" />
+                      固定
+                    </span>
+                  </div>
+                  <div v-if="!group.entries.length" class="column-empty">
+                    {{ columnSearch || columnFilter !== "all" ? "没有符合条件的字段" : "暂无字段" }}
+                  </div>
+                </div>
+              </div>
+              <div v-if="!columnRows.length" class="opt-empty">
+                暂无列表字段，点击「创建字段」新增。
+              </div>
             </template>
 
             <!-- 全部公司：一级公司 + 二级公司（申请中心） -->
@@ -1110,6 +1188,64 @@ const customColumnCount = computed(
 const columnsDirty = computed(
   () => JSON.stringify(columnRows.value) !== columnSnapshot.value,
 );
+
+// 列表字段视图：状态筛选、名称搜索、分组折叠（均不改变字段真实顺序）
+interface ColumnEntry {
+  row: AssetColumn;
+  index: number;
+}
+const columnFilter = ref<"all" | "visible" | "hidden">("all");
+const columnFilterOptions: { key: "all" | "visible" | "hidden"; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "visible", label: "显示中" },
+  { key: "hidden", label: "已隐藏" },
+];
+const columnSearch = ref("");
+const columnGroupCollapsed = reactive({ builtin: false, custom: false });
+
+const columnStats = computed(() => {
+  const rows = columnRows.value;
+  return {
+    total: rows.length,
+    visible: rows.filter((row) => row.visible).length,
+    hidden: rows.filter((row) => !row.visible).length,
+    custom: rows.filter((row) => !row.builtin).length,
+  };
+});
+function matchColumnView(row: AssetColumn): boolean {
+  if (columnFilter.value === "visible" && !row.visible) return false;
+  if (columnFilter.value === "hidden" && row.visible) return false;
+  const keyword = columnSearch.value.trim().toLowerCase();
+  if (keyword && !row.label.toLowerCase().includes(keyword)) return false;
+  return true;
+}
+const columnGroups = computed(() => {
+  const entries = columnRows.value
+    .map((row, index) => ({ row, index }) as ColumnEntry)
+    .filter((entry) => matchColumnView(entry.row));
+  return [
+    {
+      key: "builtin" as const,
+      title: "内置字段",
+      hint: "可改名、调整顺序与显示",
+      entries: entries.filter((entry) => entry.row.builtin),
+    },
+    {
+      key: "custom" as const,
+      title: "自定义字段",
+      hint: "导入 Excel 或手动创建，可启停与删除",
+      entries: entries.filter((entry) => !entry.row.builtin),
+    },
+  ];
+});
+function columnSwatchIcon(row: AssetColumn): string {
+  if (!row.builtin) {
+    if (row.field_type === "date") return "calendar";
+    if (row.field_type === "number") return "hash";
+    return "text";
+  }
+  return row.fixed ? "lock" : "list";
+}
 function setColumnRows(columns: AssetColumn[]) {
   columnRows.value = columns.map((col) => ({ ...col }));
   columnSnapshot.value = JSON.stringify(columnRows.value);
@@ -2066,21 +2202,240 @@ onBeforeUnmount(() => {
   flex: 1 1 320px;
 }
 
-/* 列表字段行：与字段字典行同款视觉，类型色块 + 名称 + 状态徽章 + 启停/排序/删除 */
-.column-row .col-label {
-  flex: 1 1 180px;
-  min-width: 140px;
-  max-width: 280px;
+/* 列表字段：概览条 + 分组折叠 + 自适应双列紧凑卡片 */
+.column-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-soft);
 }
 
-.column-row.is-hidden .col-label :deep(input) {
+.column-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   color: var(--muted-strong);
+  font-size: var(--fs-xs);
+}
+
+.col-stat strong {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.col-stat.used strong {
+  color: var(--primary);
+}
+
+.col-stat.custom strong {
+  color: var(--beige-ink);
+}
+
+.col-stat-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.column-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.column-filters {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--line-soft);
+}
+
+.col-filter {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.col-filter:hover {
+  color: var(--ink);
+}
+
+.col-filter.active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(29, 33, 30, 0.06);
+}
+
+.column-search {
+  width: 150px;
+}
+
+.column-search :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px var(--line) inset;
+}
+
+.column-group + .column-group {
+  margin-top: 14px;
+}
+
+.column-group-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-chevron {
+  flex: 0 0 auto;
+  color: var(--muted-strong);
+  transition: transform 0.16s ease;
+}
+
+.group-chevron.collapsed {
+  transform: rotate(-90deg);
+}
+
+.group-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.group-count {
+  display: inline-flex;
+  min-width: 20px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.group-hint {
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+}
+
+.column-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 8px;
+}
+
+.column-tile {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.column-tile:hover {
+  border-color: rgba(46, 91, 69, 0.34);
+  box-shadow: 0 2px 8px rgba(29, 33, 30, 0.05);
+}
+
+.column-tile.is-hidden {
+  background: var(--surface-soft);
+}
+
+.column-tile.is-custom {
+  border-left: 2px solid var(--beige-ink);
+}
+
+.column-tile .opt-index {
+  flex: 0 0 20px;
+  font-size: var(--fs-2xs);
+}
+
+.column-tile .col-label {
+  flex: 1 1 90px;
+  min-width: 84px;
+}
+
+.column-tile.is-hidden .col-label :deep(input) {
+  color: var(--muted-strong);
+}
+
+.col-status {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+
+.col-status.is-on {
+  background: var(--green);
+  color: var(--green-ink);
+}
+
+.col-status.is-off {
+  background: var(--gray);
+  color: var(--gray-ink);
+}
+
+.column-tile .stage-move .icon-action {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 26px;
+}
+
+.column-tile > .icon-action {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 26px;
+}
+
+.column-empty {
+  grid-column: 1 / -1;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  text-align: center;
 }
 
 .field-swatch {
   display: inline-flex;
-  flex: 0 0 28px;
-  height: 28px;
+  flex: 0 0 26px;
+  height: 26px;
   align-items: center;
   justify-content: center;
   border-radius: 7px;
@@ -2097,10 +2452,14 @@ onBeforeUnmount(() => {
 }
 
 .column-fixed-hint {
-  flex: 0 0 34px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
   color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  text-align: center;
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
 }
 
 .icon-action.danger:hover:not(:disabled) {
@@ -2869,6 +3228,19 @@ onBeforeUnmount(() => {
 
   .orphan-select {
     flex: 1 1 100%;
+  }
+
+  .column-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .column-tools {
+    width: 100%;
+  }
+
+  .column-search {
+    flex: 1 1 120px;
+    width: auto;
   }
 }
 </style>
