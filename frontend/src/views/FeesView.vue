@@ -1074,6 +1074,11 @@ function renderCharts() {
       true,
     );
   }
+  if (statusChart && statusChart.getDom() !== statusChartRef.value) {
+    // 切换回柱状图时 DOM 被 v-if 重建，旧实例挂在已卸载节点上，需销毁后重新初始化
+    statusChart.dispose();
+    statusChart = null;
+  }
   if (statusChartRef.value) {
     statusChart ??= echarts.init(statusChartRef.value);
     statusChart.setOption(
@@ -1219,7 +1224,7 @@ watch(
   () => {
     void nextTick(() => renderCharts());
   },
-  { deep: true },
+  { deep: true, flush: "post" },
 );
 
 // ---------------------------------------------------------------------------
