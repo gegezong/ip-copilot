@@ -392,14 +392,18 @@
                 </td>
                 <td
                   v-else
-                  :class="[col.colClass, col.key.startsWith('cf_') ? 'custom-col' : 'placeholder-col']"
-                  :title="col.key.startsWith('cf_') ? customValue(item, col.key) : builtinTextValue(item, col.key)"
+                  :class="[
+                    col.colClass,
+                    col.key.startsWith('cf_') ? 'custom-col' : 'placeholder-col',
+                    col.field_type === 'number' ? 'is-num-col' : '',
+                  ]"
+                  :title="col.key.startsWith('cf_') ? customValue(item, col) : builtinTextValue(item, col.key)"
                 >
                   <span
                     v-if="col.key.startsWith('cf_')"
                     class="cell-wrap"
-                    :class="{ 'empty-val': !customValue(item, col.key) }"
-                  >{{ customValue(item, col.key) || "–" }}</span>
+                    :class="{ 'empty-val': !customValue(item, col) }"
+                  >{{ customValue(item, col) || "–" }}</span>
                   <template v-else>{{ builtinTextValue(item, col.key) || "–" }}</template>
                 </td>
               </template>
@@ -862,7 +866,9 @@ const assetSortFields = computed<SortFieldDef[]>(() => [
   ...customColumnDefs.value.map((col) => ({
     value: col.key,
     label: col.label,
-    kind: "text" as const,
+    kind: (col.field_type === "date" || col.field_type === "number"
+      ? col.field_type
+      : "text") as SortFieldDef["kind"],
   })),
 ]);
 const assetFilterFields = computed<FilterFieldDef[]>(() => [
@@ -870,7 +876,7 @@ const assetFilterFields = computed<FilterFieldDef[]>(() => [
   ...customColumnDefs.value.map((col) => ({
     value: col.key,
     label: col.label,
-    kind: "text" as const,
+    kind: col.field_type === "date" ? ("date" as const) : ("text" as const),
   })),
 ]);
 const assetSearchFields = computed(() => [
@@ -878,7 +884,7 @@ const assetSearchFields = computed(() => [
   ...customColumnDefs.value.map((col) => ({
     value: col.key,
     label: col.label,
-    icon: "text",
+    icon: col.field_type === "date" ? "calendar" : col.field_type === "number" ? "hash" : "text",
   })),
 ]);
 const groupFieldsLabels = computed(
@@ -967,6 +973,7 @@ interface AssetColumnDef {
   visible: boolean;
   fixed: boolean;
   builtin?: boolean;
+  field_type?: "text" | "date" | "number";
   colClass: string;
 }
 
@@ -1063,8 +1070,11 @@ const columnCount = computed(
   () => visibleColumns.value.length + (selectMode.value ? 1 : 0) + 2,
 );
 
-function customValue(item: AssetBrief, key: string): string {
-  return String(item.custom_fields?.[key] ?? "");
+function customValue(item: AssetBrief, col: AssetColumnDef): string {
+  const raw = String(item.custom_fields?.[col.key] ?? "");
+  if (!raw) return "";
+  if (col.field_type === "date" && /^\d{4}-\d{2}-\d{2}/.test(raw)) return formatDate(raw);
+  return raw;
 }
 
 function builtinTextValue(item: AssetBrief, key: string): string {
@@ -2368,6 +2378,11 @@ watch(
   min-width: 100px;
   max-width: 220px;
   font-size: var(--fs-xs);
+}
+
+.data-table td.custom-col.is-num-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .col-op {

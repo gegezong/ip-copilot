@@ -55,7 +55,7 @@
 
         <!-- 内容区 -->
         <div class="settings-main">
-          <!-- 字段字典：产权类别 / 法律状态 -->
+          <!-- 字段字典：字段取值字典 + 专利案件列表字段统一入口 -->
           <section id="sec-dict" class="card setting-card">
             <div class="card-head">
               <div class="card-heading">
@@ -65,11 +65,17 @@
                 <div>
                   <h2 class="card-title">字段字典</h2>
                   <p class="card-subtitle">
-                    管理案件录入时可选择的字段取值；重命名会自动同步已有案件数据。
+                    统一管理字段取值与专利案件列表字段；重命名会自动同步已有案件数据。
                   </p>
                 </div>
               </div>
-              <span class="tag tag-beige">{{ dictRows.length }} 项</span>
+              <span class="tag tag-beige">
+                {{
+                  dictTab === "columns"
+                    ? `${columnRows.length} 列`
+                    : `${dictTab === "company" ? companyRows.length : dictRows.length} 项`
+                }}
+              </span>
             </div>
 
             <div class="seg-tabs" role="tablist">
@@ -91,16 +97,94 @@
               <button
                 class="btn btn-soft btn-small"
                 type="button"
-                @click="addDictRow"
+                @click="dictTab === 'columns' ? openFieldDialog() : addDictRow()"
               >
                 <AppIcon name="plus" :size="13" />
-                {{ addButtonLabel }}
+                {{ dictTab === "columns" ? "创建字段" : addButtonLabel }}
               </button>
               <span class="row-note">{{ dictNote }}</span>
             </div>
 
+            <!-- 列表字段：内置列开关/排序/改名 + 自定义列启停/删除，统一一块管理 -->
+            <template v-if="dictTab === 'columns'">
+              <ul class="opt-list column-list">
+                <li
+                  v-for="(row, index) in columnRows"
+                  :key="row.key || `new-${index}`"
+                  class="opt-row column-row"
+                  :class="{ 'is-hidden': !row.visible, 'is-custom': !row.builtin }"
+                >
+                  <span class="opt-index">{{ index + 1 }}</span>
+                  <span
+                    class="field-swatch"
+                    :class="row.builtin ? 'swatch-builtin' : 'swatch-custom'"
+                    :title="row.builtin ? '内置字段' : '自定义字段'"
+                  >
+                    <AppIcon :name="row.builtin ? 'list' : 'plus'" :size="12" />
+                  </span>
+                  <el-input
+                    v-model="row.label"
+                    size="small"
+                    class="opt-name col-label"
+                    placeholder="字段显示名称"
+                    maxlength="32"
+                  />
+                  <span
+                    class="opt-usage"
+                    :class="{ used: row.visible }"
+                  >
+                    {{ row.visible ? "显示中" : "已隐藏" }} ·
+                    {{ row.builtin ? "内置" : "自定义" }}
+                  </span>
+                  <el-switch
+                    v-model="row.visible"
+                    size="small"
+                    :disabled="row.fixed"
+                  />
+                  <div class="stage-move">
+                    <button
+                      class="icon-action"
+                      type="button"
+                      :disabled="index === 0"
+                      title="上移"
+                      @click="moveColumn(index, -1)"
+                    >
+                      <AppIcon
+                        name="chevron-down"
+                        :size="15"
+                        :stroke-width="2.6"
+                        class="flip"
+                      />
+                    </button>
+                    <button
+                      class="icon-action"
+                      type="button"
+                      :disabled="index === columnRows.length - 1"
+                      title="下移"
+                      @click="moveColumn(index, 1)"
+                    >
+                      <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" />
+                    </button>
+                  </div>
+                  <button
+                    v-if="!row.builtin"
+                    class="icon-action"
+                    type="button"
+                    title="删除自定义字段"
+                    @click="removeColumnRow(index)"
+                  >
+                    <AppIcon name="trash" :size="14" />
+                  </button>
+                  <span v-else-if="row.fixed" class="column-fixed-hint">固定</span>
+                </li>
+                <li v-if="!columnRows.length" class="opt-empty">
+                  暂无列表字段，点击「创建字段」新增。
+                </li>
+              </ul>
+            </template>
+
             <!-- 全部公司：一级公司 + 二级公司（申请中心） -->
-            <template v-if="dictTab === 'company'">
+            <template v-else-if="dictTab === 'company'">
               <ul class="company-list">
                 <li
                   v-for="(company, index) in companyRows"
@@ -311,140 +395,42 @@
             </ul>
 
             <div class="card-actions">
-              <button
-                class="btn btn-primary btn-small"
-                type="button"
-                :disabled="dictSaving || !dictDirty"
-                @click="saveDict"
-              >
-                {{ dictSaving ? "保存中…" : "保存字段字典" }}
-              </button>
-              <button
-                class="btn btn-ghost btn-small"
-                type="button"
-                :disabled="dictSaving"
-                @click="resetDict"
-              >
-                还原
-              </button>
-            </div>
-          </section>
-
-          <!-- 专利案件列表字段：内置列开关排序 + 自定义列管理 -->
-          <section id="sec-columns" class="card setting-card">
-            <div class="card-head">
-              <div class="card-heading">
-                <span class="card-badge">
-                  <AppIcon name="grid" :size="17" />
-                </span>
-                <div>
-                  <h2 class="card-title">专利案件列表字段</h2>
-                  <p class="card-subtitle">
-                    自定义专利案件列表的字段数量、名称与顺序；导入 Excel 时识别到的新列名会自动登记为自定义字段。
-                  </p>
-                </div>
-              </div>
-              <span class="tag tag-beige">
-                {{ columnRows.length }} 列 · {{ customColumnCount }} 自定义
-              </span>
-            </div>
-
-            <div class="row-toolbar">
-              <button
-                class="btn btn-soft btn-small"
-                type="button"
-                @click="addColumnRow"
-              >
-                <AppIcon name="plus" :size="13" />
-                添加自定义字段
-              </button>
-              <span class="row-note">
-                「知识产权名称」为固定列；隐藏字段不会删除已有案件数据，随时可重新开启。
-              </span>
-            </div>
-
-            <ul class="opt-list column-list">
-              <li
-                v-for="(row, index) in columnRows"
-                :key="row.key || `new-${index}`"
-                class="opt-row column-row"
-                :class="{ 'is-hidden': !row.visible }"
-              >
-                <span class="opt-index">{{ index + 1 }}</span>
-                <el-input
-                  v-model="row.label"
-                  size="small"
-                  class="col-label"
-                  placeholder="字段显示名称"
-                  maxlength="32"
-                />
-                <span
-                  class="column-kind"
-                  :class="row.builtin ? 'kind-builtin' : 'kind-custom'"
-                >
-                  {{ row.builtin ? "内置" : "自定义" }}
-                </span>
-                <el-switch v-model="row.visible" size="small" :disabled="row.fixed" />
-                <div class="stage-move">
-                  <button
-                    class="icon-action"
-                    type="button"
-                    :disabled="index === 0"
-                    title="上移"
-                    @click="moveColumn(index, -1)"
-                  >
-                    <AppIcon
-                      name="chevron-down"
-                      :size="15"
-                      :stroke-width="2.6"
-                      class="flip"
-                    />
-                  </button>
-                  <button
-                    class="icon-action"
-                    type="button"
-                    :disabled="index === columnRows.length - 1"
-                    title="下移"
-                    @click="moveColumn(index, 1)"
-                  >
-                    <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" />
-                  </button>
-                </div>
+              <template v-if="dictTab === 'columns'">
                 <button
-                  v-if="!row.builtin"
-                  class="icon-action danger"
+                  class="btn btn-primary btn-small"
                   type="button"
-                  title="删除自定义字段"
-                  @click="removeColumnRow(index)"
+                  :disabled="columnsSaving || !columnsDirty"
+                  @click="saveColumns"
                 >
-                  <AppIcon name="trash" :size="14" />
+                  {{ columnsSaving ? "保存中…" : "保存列表字段" }}
                 </button>
-                <span v-else class="column-fixed-hint">
-                  {{ row.fixed ? "固定" : "内置" }}
-                </span>
-              </li>
-              <li v-if="!columnRows.length" class="opt-empty">
-                暂无列表字段，点击「添加自定义字段」新增。
-              </li>
-            </ul>
-
-            <div class="card-actions">
-              <button
-                class="btn btn-primary btn-small"
-                type="button"
-                :disabled="columnsSaving || !columnsDirty"
-                @click="saveColumns"
-              >
-                {{ columnsSaving ? "保存中…" : "保存列表字段" }}
-              </button>
-              <button
-                class="btn btn-ghost btn-small"
-                type="button"
-                :disabled="columnsSaving"
-                @click="resetColumns"
-              >
-                还原
-              </button>
+                <button
+                  class="btn btn-ghost btn-small"
+                  type="button"
+                  :disabled="columnsSaving"
+                  @click="resetColumns"
+                >
+                  还原
+                </button>
+              </template>
+              <template v-else>
+                <button
+                  class="btn btn-primary btn-small"
+                  type="button"
+                  :disabled="dictSaving || !dictDirty"
+                  @click="saveDict"
+                >
+                  {{ dictSaving ? "保存中…" : "保存字段字典" }}
+                </button>
+                <button
+                  class="btn btn-ghost btn-small"
+                  type="button"
+                  :disabled="dictSaving"
+                  @click="resetDict"
+                >
+                  还原
+                </button>
+              </template>
             </div>
           </section>
 
@@ -921,6 +907,75 @@
         </span>
       </template>
     </el-dialog>
+
+    <!-- 创建列表字段表单 -->
+    <el-dialog
+      v-model="fieldDialogVisible"
+      title="创建列表字段"
+      width="460px"
+      align-center
+      :close-on-click-modal="!fieldCreating"
+      class="field-dialog"
+    >
+      <div class="field-form">
+        <label class="field-form-item">
+          <span class="field-form-label">字段名称 <em>*</em></span>
+          <el-input
+            v-model="fieldForm.label"
+            size="small"
+            maxlength="32"
+            placeholder="例如：技术分类、授权日、预算金额"
+            @keyup.enter="submitCreateField"
+          />
+        </label>
+        <div class="field-form-item">
+          <span class="field-form-label">字段类型</span>
+          <div class="field-type-choice" role="radiogroup" aria-label="字段类型">
+            <button
+              v-for="type in [
+                { key: 'text', label: '文本' },
+                { key: 'date', label: '日期' },
+                { key: 'number', label: '数字' },
+              ]"
+              :key="type.key"
+              class="type-choice"
+              :class="{ active: fieldForm.field_type === type.key }"
+              type="button"
+              @click="fieldForm.field_type = type.key as 'text' | 'date' | 'number'"
+            >
+              {{ type.label }}
+            </button>
+          </div>
+          <p class="field-form-hint">日期会统一格式化展示，数字在列表中右对齐。</p>
+        </div>
+        <div class="field-form-item field-form-inline">
+          <div>
+            <span class="field-form-label">立即显示</span>
+            <p class="field-form-hint">创建后可在列表中随时启用或隐藏。</p>
+          </div>
+          <el-switch v-model="fieldForm.visible" size="small" />
+        </div>
+      </div>
+      <template #footer>
+        <div class="field-dialog-footer">
+          <button
+            class="btn btn-ghost btn-small"
+            type="button"
+            @click="fieldDialogVisible = false"
+          >
+            取消
+          </button>
+          <button
+            class="btn btn-primary btn-small"
+            type="button"
+            :disabled="fieldCreating || !fieldForm.label.trim()"
+            @click="submitCreateField"
+          >
+            {{ fieldCreating ? "创建中…" : "创建并同步" }}
+          </button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -982,7 +1037,6 @@ const tocGroups: TocGroup[] = [
     label: "基础数据",
     items: [
       { id: "sec-dict", title: "字段字典", icon: "list" },
-      { id: "sec-columns", title: "列表字段", icon: "grid" },
       { id: "sec-stage", title: "工作流程阶段", icon: "route" },
       { id: "sec-template", title: "流程模板", icon: "grid" },
     ],
@@ -1030,13 +1084,16 @@ function onSettingsScroll() {
   activeSection.value = current;
 }
 
-const dictTabs = [
-  { key: "ip_type" as DictGroup, label: "产权类别" },
-  { key: "legal_status" as DictGroup, label: "法律状态" },
-  { key: "company" as DictGroup, label: "全部公司" },
-  { key: "agency" as DictGroup, label: "代理公司" },
+type DictTabKey = DictGroup | "columns";
+
+const dictTabs: { key: DictTabKey; label: string }[] = [
+  { key: "ip_type", label: "产权类别" },
+  { key: "legal_status", label: "法律状态" },
+  { key: "company", label: "全部公司" },
+  { key: "agency", label: "代理公司" },
+  { key: "columns", label: "列表字段" },
 ];
-const dictTab = ref<DictGroup>("ip_type");
+const dictTab = ref<DictTabKey>("ip_type");
 const dictRows = ref<EditableRow[]>([]);
 // 公司分组是一级 / 二级结构：company 存一级，center 存二级并通过 parent_name 归属
 const companyRows = ref<EditableRow[]>([]);
@@ -1109,6 +1166,57 @@ async function saveColumns() {
 }
 function resetColumns() {
   setColumnRows(settings.value?.asset_columns?.columns ?? []);
+}
+
+// 创建列表字段弹窗
+const fieldDialogVisible = ref(false);
+const fieldCreating = ref(false);
+const fieldForm = reactive({
+  label: "",
+  field_type: "text" as "text" | "date" | "number",
+  visible: true,
+});
+function openFieldDialog() {
+  fieldForm.label = "";
+  fieldForm.field_type = "text";
+  fieldForm.visible = true;
+  fieldDialogVisible.value = true;
+}
+async function submitCreateField() {
+  const label = fieldForm.label.trim();
+  if (!label) {
+    ElMessage.warning("请填写字段名称");
+    return;
+  }
+  if (columnRows.value.some((row) => row.label.trim() === label)) {
+    ElMessage.warning("字段名称已存在，请换一个名称");
+    return;
+  }
+  fieldCreating.value = true;
+  try {
+    const result = await api.updateAssetColumns({
+      columns: [
+        ...columnRows.value.map((row) => ({ ...row, label: row.label.trim() })),
+        {
+          key: "",
+          label,
+          visible: fieldForm.visible,
+          fixed: false,
+          builtin: false,
+          field_type: fieldForm.field_type,
+        },
+      ],
+    });
+    setColumnRows(result.columns);
+    settings.value = { ...(settings.value as SystemSettings), asset_columns: result };
+    await settingsStore.load(true);
+    fieldDialogVisible.value = false;
+    ElMessage.success("字段已创建并同步到专利案件列表");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "创建字段失败");
+  } finally {
+    fieldCreating.value = false;
+  }
 }
 
 const stageRows = ref<EditableRow[]>([]);
@@ -1222,8 +1330,11 @@ function sameRows(a: EditableRow[], b: EditableRow[]): boolean {
   });
 }
 
-const dictSnapshot = computed(() => snapshot(dictTab.value));
+const dictSnapshot = computed(() =>
+  dictTab.value === "columns" ? [] : snapshot(dictTab.value),
+);
 const dictDirty = computed(() => {
+  if (dictTab.value === "columns") return false;
   if (dictTab.value === "company") {
     return (
       !sameRows(companyRows.value, snapshot("company")) ||
@@ -1234,11 +1345,15 @@ const dictDirty = computed(() => {
 });
 
 const addButtonLabel = computed(() => {
+  if (dictTab.value === "columns") return "创建字段";
   if (dictTab.value === "company") return "新增公司";
   if (dictTab.value === "agency") return "新增代理公司";
   return "新增选项";
 });
 const dictNote = computed(() => {
+  if (dictTab.value === "columns") {
+    return "内置字段可调整显示与顺序；导入 Excel 识别到的新列名会自动登记，自定义字段可随时启停或删除。";
+  }
   if (dictTab.value === "company") {
     return "一级公司下可挂多个二级公司（申请中心）；重命名公司会自动同步到二级公司与已有案件。";
   }
@@ -1293,16 +1408,18 @@ const feeDirty = computed(() => {
   );
 });
 
-function switchDictTab(group: DictGroup) {
-  if (dictDirty.value) {
+function switchDictTab(group: DictTabKey) {
+  if (group === dictTab.value) return;
+  if (dictDirty.value || columnsDirty.value) {
     ElMessage.warning("当前分组有未保存的修改，请先保存或还原");
     return;
   }
   dictTab.value = group;
-  resetDict();
+  if (group !== "columns") resetDict();
 }
 
 function resetDict() {
+  if (dictTab.value === "columns") return;
   if (dictTab.value === "company") {
     companyRows.value = snapshot("company");
     centerRows.value = snapshot("center");
@@ -1442,6 +1559,7 @@ function validateRows(rows: EditableRow[]): string {
 }
 
 async function saveDict() {
+  if (dictTab.value === "columns") return;
   const isCompany = dictTab.value === "company";
   const groups = isCompany
     ? [companyRows.value, centerRows.value]
@@ -1851,18 +1969,21 @@ onBeforeUnmount(() => {
 }
 
 .seg-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
   gap: 3px;
-  max-width: 520px;
+  width: fit-content;
+  max-width: 100%;
   margin-bottom: 14px;
   padding: 3px;
   border-radius: 10px;
   background: var(--surface-soft);
+  overflow-x: auto;
 }
 
 .seg-tab {
-  padding: 6px 4px;
+  flex: 1 0 auto;
+  padding: 6px 14px;
+  white-space: nowrap;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -1945,7 +2066,7 @@ onBeforeUnmount(() => {
   flex: 1 1 320px;
 }
 
-/* 列表字段行：名称为主，类型标识与显示开关紧凑排布 */
+/* 列表字段行：与字段字典行同款视觉，类型色块 + 名称 + 状态徽章 + 启停/排序/删除 */
 .column-row .col-label {
   flex: 1 1 180px;
   min-width: 140px;
@@ -1956,20 +2077,21 @@ onBeforeUnmount(() => {
   color: var(--muted-strong);
 }
 
-.column-kind {
-  flex: 0 0 auto;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  line-height: 1.6;
+.field-swatch {
+  display: inline-flex;
+  flex: 0 0 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
 }
 
-.column-kind.kind-builtin {
+.field-swatch.swatch-builtin {
   background: var(--primary-soft);
   color: var(--primary);
 }
 
-.column-kind.kind-custom {
+.field-swatch.swatch-custom {
   background: var(--beige);
   color: var(--beige-ink);
 }
@@ -2419,6 +2541,88 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 创建列表字段对话框 */
+.field-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 4px 2px 2px;
+}
+
+.field-form-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-form-label {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.field-form-label em {
+  color: #b4544a;
+  font-style: normal;
+}
+
+.field-form-hint {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.field-type-choice {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.type-choice {
+  flex: 1;
+  padding: 7px 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.type-choice:hover {
+  color: var(--ink);
+}
+
+.type-choice.active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(46, 91, 69, 0.14);
+}
+
+.field-form-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.field-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* 模板对话框 */
 .tpl-form .field {
   display: flex;
@@ -2635,8 +2839,12 @@ onBeforeUnmount(() => {
 
 @media (max-width: 620px) {
   .seg-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    max-width: none;
+    width: 100%;
+  }
+
+  .seg-tab {
+    flex: 0 0 auto;
+    padding: 6px 12px;
   }
 
   .opt-row {

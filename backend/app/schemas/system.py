@@ -104,6 +104,7 @@ class AssetColumnIn(BaseModel):
     visible: bool = True
     fixed: bool = False
     builtin: bool = False
+    field_type: str = Field(default="text", max_length=16)
 
 
 class AssetColumnsUpdate(BaseModel):

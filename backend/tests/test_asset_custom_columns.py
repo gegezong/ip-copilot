@@ -52,13 +52,21 @@ def test_settings_asset_columns_crud(client: TestClient) -> None:
         for col in columns
     ]
     updated.append(
-        {"key": "", "label": "技术分类", "visible": True, "fixed": False, "builtin": False}
+        {
+            "key": "",
+            "label": "技术分类",
+            "visible": True,
+            "fixed": False,
+            "builtin": False,
+            "field_type": "date",
+        }
     )
     response = client.put("/api/v1/settings/asset-columns", json={"columns": updated})
     assert response.status_code == 200, response.text
     saved = response.json()["columns"]
     custom = next(col for col in saved if col["label"] == "技术分类")
     assert custom["key"] == settings_service.custom_field_key("技术分类")
+    assert custom["field_type"] == "date"
     assert next(col for col in saved if col["key"] == "agency")["visible"] is False
     assert next(col for col in saved if col["key"] == "name")["visible"] is True
 
@@ -153,3 +161,18 @@ def test_excel_new_columns_auto_register_and_query(client: TestClient, tmp_path:
     ws = wb.active
     assert [cell.value for cell in ws[1]] == ["专利名称", "研发项目编号", "技术分类"]
     assert ws.cell(row=2, column=2).value == "RD-2026-B"
+
+
+def test_custom_field_type_normalization(client: TestClient) -> None:
+    """创建字段的类型写入后可读回；非法类型回退为 text。"""
+    columns = client.get("/api/v1/settings/asset-columns").json()["columns"]
+    updated = [
+        *columns,
+        {"key": "", "label": "授权日", "visible": True, "field_type": "date"},
+        {"key": "", "label": "预算", "visible": True, "field_type": "unknown"},
+    ]
+    saved = client.put(
+        "/api/v1/settings/asset-columns", json={"columns": updated}
+    ).json()["columns"]
+    assert next(c for c in saved if c["label"] == "授权日")["field_type"] == "date"
+    assert next(c for c in saved if c["label"] == "预算")["field_type"] == "text"

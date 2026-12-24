@@ -128,6 +128,7 @@ export interface AssetColumn {
   visible: boolean;
   fixed: boolean;
   builtin?: boolean;
+  field_type?: "text" | "date" | "number";
 }
 
 export interface AssetColumnsConfig {

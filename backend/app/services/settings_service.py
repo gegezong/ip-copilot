@@ -575,6 +575,12 @@ def update_lifecycle_chart(session: Session, payload: dict) -> dict:
 ASSET_COLUMNS_KEY = "asset_columns"
 CUSTOM_FIELD_KEY_PATTERN = r"^cf_[a-z0-9_]{4,32}$"
 MAX_CUSTOM_COLUMNS = 30
+CUSTOM_FIELD_TYPES = ("text", "date", "number")
+
+
+def _clean_field_type(value: object) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in CUSTOM_FIELD_TYPES else "text"
 
 # 与专利案件列表单元格渲染一一对应；visible=False 的可选内置列可在设置中开启
 BUILTIN_ASSET_COLUMNS: list[dict] = [
@@ -650,6 +656,7 @@ def _normalize_asset_columns(stored: object) -> dict:
                         "visible": bool(item.get("visible", True)),
                         "fixed": False,
                         "builtin": False,
+                        "field_type": _clean_field_type(item.get("field_type")),
                     }
                 )
                 seen.add(key)
@@ -729,6 +736,7 @@ def update_asset_columns(session: Session, payload: object) -> dict:
                     "visible": bool(item.get("visible", True)),
                     "fixed": False,
                     "builtin": False,
+                    "field_type": _clean_field_type(item.get("field_type")),
                 }
             )
             seen_keys.add(key)
@@ -746,6 +754,7 @@ def update_asset_columns(session: Session, payload: object) -> dict:
                     "visible": bool(item.get("visible", True)),
                     "fixed": False,
                     "builtin": False,
+                    "field_type": _clean_field_type(item.get("field_type")),
                 }
             )
             seen_keys.add(generated)
@@ -784,7 +793,7 @@ def register_custom_columns(session: Session, labels: object) -> list[dict]:
         key = custom_field_key(label)
         if key in known_keys or label in known_labels:
             continue
-        col = {"key": key, "label": label, "visible": True, "fixed": False, "builtin": False}
+        col = {"key": key, "label": label, "visible": True, "fixed": False, "builtin": False, "field_type": "text"}
         columns.append(col)
         known_keys.add(key)
         known_labels.add(label)
