@@ -62,3 +62,29 @@ def test_export_selection_defaults_to_all_fields_and_rejects_unknown_ids(
 
     empty = client.post("/api/v1/assets/export-selection", json={"ids": []})
     assert empty.status_code == 422
+
+
+def test_export_accepts_blank_date_strings(client: TestClient) -> None:
+    """未选日期时列表页会传空字符串，导出接口应等同「不限日期」而非 422。"""
+    _create(client, "导出列表日期空值回归")
+
+    payload = {
+        "fields": ["name", "ip_type"],
+        "search": "",
+        "stage": "",
+        "ip_type": "",
+        "company": "",
+        "center": "",
+        "owner": "",
+        "agency": "",
+        "legal_status": "",
+        "date_field": "",
+        "date_from": "",
+        "date_to": "",
+        "use_ai": False,
+        "ai_prompt": "",
+    }
+    response = client.post("/api/v1/assets/export", json=payload)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/zip"
+    assert response.content[:2] == b"PK"

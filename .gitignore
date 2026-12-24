@@ -40,3 +40,6 @@ coverage/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 平台交付压缩包（构建产物，内含种子数据库，不入库）
+ip-copilot-hfai.zip

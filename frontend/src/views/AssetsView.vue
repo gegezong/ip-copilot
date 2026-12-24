@@ -154,10 +154,13 @@
             v-model:group-by="groupBy"
             v-model:sort-rules="sortRules"
             v-model:filter-state="viewFilter"
-            :group-fields="ASSET_GROUP_FIELDS"
-            :sort-fields="ASSET_SORT_FIELDS"
-            :filter-fields="ASSET_FILTER_FIELDS"
+            :group-fields="assetGroupFields"
+            :sort-fields="assetSortFields"
+            :filter-fields="assetFilterFields"
             :value-options="assetFilterOptions"
+            v-model:search-text="searchText"
+            v-model:search-selected="searchSelected"
+            :search-fields="assetSearchFields"
             @clear-all="reset"
           />
           <button
@@ -252,24 +255,7 @@
           <colgroup>
             <col v-if="selectMode" class="col-check" />
             <col class="col-index" />
-            <col class="col-name" />
-            <col class="col-no" />
-            <col class="col-type" />
-            <col class="col-first-inventor" />
-            <col class="col-inventor" />
-            <col class="col-company" />
-            <col class="col-agency" />
-            <col class="col-stage" />
-            <col class="col-owner" />
-            <col class="col-date" />
-            <col class="col-date" />
-            <col class="col-legal" />
-            <col class="col-date" />
-            <col class="col-fee" />
-            <col class="col-fee-item" />
-            <col v-if="hasRejected" class="col-date" />
-            <col v-if="hasRejected" class="col-review" />
-            <col class="col-note" />
+            <col v-for="col in visibleColumns" :key="col.key" :class="col.colClass" />
             <col class="col-op" />
           </colgroup>
           <thead>
@@ -285,26 +271,9 @@
                 />
               </th>
               <th class="index-col">序号</th>
-              <th class="name-col">知识产权名称</th>
-              <th class="patent-col">专利号</th>
-              <th class="type-col">申请类型</th>
-              <th>第一发明人</th>
-              <th class="inventor-col">发明人</th>
-              <th class="company-col">公司</th>
-              <th class="agency-col">代理公司</th>
-              <th class="stage-col">案件阶段</th>
-              <th class="owner-col">负责人</th>
-              <th class="date-col">受理日期</th>
-              <th class="date-col">授权日期</th>
-              <th class="legal-col">法律状态</th>
-              <th class="date-col">缴费日期</th>
-              <th class="fee-col">缴费金额</th>
-              <th>费用项目</th>
-              <template v-if="hasRejected">
-                <th>驳回通知时间</th>
-                <th>是否复审</th>
-              </template>
-              <th class="note-col">备注</th>
+              <th v-for="col in visibleColumns" :key="col.key" :class="col.colClass">
+                {{ col.label }}
+              </th>
               <th class="op-col">操作</th>
             </tr>
           </thead>
@@ -335,83 +304,105 @@
                 />
               </td>
               <td class="index-col">{{ rowIndexById.get(item.id) }}</td>
-              <td class="name-col">
-                <button class="case-link" type="button" @click="open(item.id)">
-                  <el-tooltip
-                    :content="item.name"
-                    :disabled="!nameOverflow[item.id]"
-                    placement="bottom-end"
-                    popper-class="case-name-popper"
-                    :show-after="120"
-                  >
-                    <span class="case-name" :ref="(el) => setCaseName(item.id, el)">{{ item.name }}</span>
-                  </el-tooltip>
-                  <span class="case-meta mono">{{ item.case_no }}</span>
-                </button>
-              </td>
-              <td
-                class="patent-col"
-                :class="{ 'empty-val': !(item.application_no || item.grant_no) }"
-                :title="item.application_no || item.grant_no || ''"
-              >
-                {{ item.application_no || item.grant_no || "–" }}
-              </td>
-              <td class="type-col">
-                <span class="type-badge" :class="typeTone(item.ip_type)">
-                  {{ item.ip_type }}
-                </span>
-              </td>
-              <td
-                class="first-inv-col"
-                :class="{ 'empty-val': !item.first_inventor }"
-                :title="item.first_inventor || ''"
-              >{{ item.first_inventor || "–" }}</td>
-              <td :title="item.inventors || ''" class="inventor-col">
-                <span class="cell-wrap" :class="{ 'empty-val': !formatInventors(item.inventors) }">{{
-                  formatInventors(item.inventors) || "–"
-                }}</span>
-              </td>
-              <td
-                class="company-col"
-                :class="{ 'empty-val': !item.company }"
-                :title="displayCompany(item)"
-              >{{ displayCompany(item) }}</td>
-              <td
-                class="agency-col"
-                :class="{ 'empty-val': !item.agency }"
-                :title="item.agency || ''"
-              >{{ item.agency || "–" }}</td>
-              <td class="stage-col"><StatusTag :status="item.stage" /></td>
-              <td
-                class="owner-col"
-                :class="{ 'empty-val': !item.owner }"
-                :title="item.owner || ''"
-              >{{ item.owner || "–" }}</td>
-              <td class="date-col" :class="{ 'empty-val': !item.filed_on }">{{ formatDate(item.filed_on) }}</td>
-              <td class="date-col" :class="{ 'empty-val': !item.granted_on }">{{ formatDate(item.granted_on) }}</td>
-              <td class="legal-col">
-                <span class="legal-badge" :style="legalBadgeStyle(item.legal_status)">
-                  {{ item.legal_status }}
-                </span>
-              </td>
-              <td class="date-col" :class="{ 'empty-val': !item.fee_due }">{{ formatDate(item.fee_due) }}</td>
-              <td class="fee-col">
-                <span
-                  class="fee-amount"
-                  :class="{ zero: !item.fee_amount }"
-                  :title="item.fee_status === '已完成' ? '已缴纳' : item.fee_status ? '待缴纳' : ''"
+              <template v-for="col in visibleColumns" :key="col.key">
+                <td v-if="col.key === 'name'" class="name-col">
+                  <button class="case-link" type="button" @click="open(item.id)">
+                    <el-tooltip
+                      :content="item.name"
+                      :disabled="!nameOverflow[item.id]"
+                      placement="bottom-end"
+                      popper-class="case-name-popper"
+                      :show-after="120"
+                    >
+                      <span class="case-name" :ref="(el) => setCaseName(item.id, el)">{{ item.name }}</span>
+                    </el-tooltip>
+                    <span class="case-meta mono">{{ item.case_no }}</span>
+                  </button>
+                </td>
+                <td
+                  v-else-if="col.key === 'patent_no'"
+                  class="patent-col"
+                  :class="{ 'empty-val': !(item.application_no || item.grant_no) }"
+                  :title="item.application_no || item.grant_no || ''"
                 >
-                  ¥{{ formatMoney(item.fee_amount) }}
-                </span>
-              </td>
-              <td class="placeholder-col">–</td>
-              <template v-if="hasRejected">
-                <td class="placeholder-col">–</td>
-                <td class="placeholder-col">–</td>
+                  {{ item.application_no || item.grant_no || "–" }}
+                </td>
+                <td v-else-if="col.key === 'ip_type'" class="type-col">
+                  <span class="type-badge" :class="typeTone(item.ip_type)">
+                    {{ item.ip_type }}
+                  </span>
+                </td>
+                <td
+                  v-else-if="col.key === 'first_inventor'"
+                  class="first-inv-col"
+                  :class="{ 'empty-val': !item.first_inventor }"
+                  :title="item.first_inventor || ''"
+                >{{ item.first_inventor || "–" }}</td>
+                <td v-else-if="col.key === 'inventors'" :title="item.inventors || ''" class="inventor-col">
+                  <span class="cell-wrap" :class="{ 'empty-val': !formatInventors(item.inventors) }">{{
+                    formatInventors(item.inventors) || "–"
+                  }}</span>
+                </td>
+                <td
+                  v-else-if="col.key === 'company'"
+                  class="company-col"
+                  :class="{ 'empty-val': !item.company }"
+                  :title="displayCompany(item)"
+                >{{ displayCompany(item) }}</td>
+                <td
+                  v-else-if="col.key === 'agency'"
+                  class="agency-col"
+                  :class="{ 'empty-val': !item.agency }"
+                  :title="item.agency || ''"
+                >{{ item.agency || "–" }}</td>
+                <td v-else-if="col.key === 'stage'" class="stage-col">
+                  <StatusTag :status="item.stage" />
+                </td>
+                <td
+                  v-else-if="col.key === 'owner'"
+                  class="owner-col"
+                  :class="{ 'empty-val': !item.owner }"
+                  :title="item.owner || ''"
+                >{{ item.owner || "–" }}</td>
+                <td v-else-if="col.key === 'filed_on'" class="date-col" :class="{ 'empty-val': !item.filed_on }">
+                  {{ formatDate(item.filed_on) }}
+                </td>
+                <td v-else-if="col.key === 'granted_on'" class="date-col" :class="{ 'empty-val': !item.granted_on }">
+                  {{ formatDate(item.granted_on) }}
+                </td>
+                <td v-else-if="col.key === 'legal_status'" class="legal-col">
+                  <span class="legal-badge" :style="legalBadgeStyle(item.legal_status)">
+                    {{ item.legal_status }}
+                  </span>
+                </td>
+                <td v-else-if="col.key === 'fee_due'" class="date-col" :class="{ 'empty-val': !item.fee_due }">
+                  {{ formatDate(item.fee_due) }}
+                </td>
+                <td v-else-if="col.key === 'fee_amount'" class="fee-col">
+                  <span
+                    class="fee-amount"
+                    :class="{ zero: !item.fee_amount }"
+                    :title="item.fee_status === '已完成' ? '已缴纳' : item.fee_status ? '待缴纳' : ''"
+                  >
+                    ¥{{ formatMoney(item.fee_amount) }}
+                  </span>
+                </td>
+                <td v-else-if="col.key === 'note'" class="note-col">
+                  <span class="cell-wrap" :class="{ 'empty-val': !item.note }">{{ item.note || "–" }}</span>
+                </td>
+                <td
+                  v-else
+                  :class="[col.colClass, col.key.startsWith('cf_') ? 'custom-col' : 'placeholder-col']"
+                  :title="col.key.startsWith('cf_') ? customValue(item, col.key) : builtinTextValue(item, col.key)"
+                >
+                  <span
+                    v-if="col.key.startsWith('cf_')"
+                    class="cell-wrap"
+                    :class="{ 'empty-val': !customValue(item, col.key) }"
+                  >{{ customValue(item, col.key) || "–" }}</span>
+                  <template v-else>{{ builtinTextValue(item, col.key) || "–" }}</template>
+                </td>
               </template>
-              <td class="note-col">
-                <span class="cell-wrap" :class="{ 'empty-val': !item.note }">{{ item.note || "–" }}</span>
-              </td>
               <td class="op-col">
                 <el-dropdown
                   trigger="click"
@@ -522,10 +513,10 @@
         <button class="btn btn-ghost btn-small" type="button" @click="toggleExportFields(false)">
           清空
         </button>
-        <span class="export-count">已选 {{ exportSelectedCount }} / {{ EXPORT_FIELDS.length }} 项</span>
+        <span class="export-count">已选 {{ exportSelectedCount }} / {{ exportFieldDefs.length }} 项</span>
       </div>
       <div class="export-grid">
-        <label v-for="field in EXPORT_FIELDS" :key="field.key" class="export-item">
+        <label v-for="field in exportFieldDefs" :key="field.key" class="export-item">
           <input v-model="exportFields[field.key]" type="checkbox" />
           {{ field.label }}
         </label>
@@ -564,10 +555,10 @@
         <button class="btn btn-ghost btn-small" type="button" @click="toggleSelExportFields(false)">
           清空
         </button>
-        <span class="export-count">已选 {{ selExportCount }} / {{ EXPORT_FIELDS.length }} 项</span>
+        <span class="export-count">已选 {{ selExportCount }} / {{ exportFieldDefs.length }} 项</span>
       </div>
       <div class="export-grid">
-        <label v-for="field in EXPORT_FIELDS" :key="field.key" class="export-item">
+        <label v-for="field in exportFieldDefs" :key="field.key" class="export-item">
           <input v-model="selExportFields[field.key]" type="checkbox" />
           {{ field.label }}
         </label>
@@ -820,8 +811,6 @@ const ASSET_SORT_FIELDS: SortFieldDef[] = [
   { value: "legal_status", label: "法律状态", kind: "option" },
   { value: "ip_type", label: "申请类型", kind: "option" },
 ];
-const GROUP_FIELDS_LABELS = new Map(ASSET_GROUP_FIELDS.map((f) => [f.value, f.label]));
-
 const ASSET_FILTER_FIELDS: FilterFieldDef[] = [
   { value: "name", label: "案件名称" },
   { value: "case_no", label: "案件编号" },
@@ -847,19 +836,79 @@ const assetFilterOptions = computed<Record<string, string[]>>(() => ({
   owner: options.owners,
   legal_status: (settingsStore.settings?.dicts.legal_status ?? []).map((d) => d.name),
 }));
+/** 工具条「搜索」支持的字段范围（与流程管理同款交互，字段适配专利案件列表） */
+const ASSET_SEARCH_FIELDS = [
+  { value: "name", label: "案件名称", icon: "text" },
+  { value: "case_no", label: "专利号", icon: "hash" },
+  { value: "stage", label: "案件阶段", icon: "list" },
+  { value: "legal_status", label: "法律状态", icon: "checkbox" },
+  { value: "owner", label: "负责人", icon: "user" },
+  { value: "due_on", label: "下一截止日期", icon: "calendar" },
+  { value: "ip_type", label: "申请类型", icon: "tag" },
+];
+
+/** 系统设置中登记的自定义字段（含 Excel 导入新增列） */
+const customColumnDefs = computed(() =>
+  (settingsStore.settings?.asset_columns?.columns ?? []).filter(
+    (col) => !col.builtin && col.key.startsWith("cf_"),
+  ),
+);
+const assetGroupFields = computed(() => [
+  ...ASSET_GROUP_FIELDS,
+  ...customColumnDefs.value.map((col) => ({ value: col.key, label: col.label })),
+]);
+const assetSortFields = computed<SortFieldDef[]>(() => [
+  ...ASSET_SORT_FIELDS,
+  ...customColumnDefs.value.map((col) => ({
+    value: col.key,
+    label: col.label,
+    kind: "text" as const,
+  })),
+]);
+const assetFilterFields = computed<FilterFieldDef[]>(() => [
+  ...ASSET_FILTER_FIELDS,
+  ...customColumnDefs.value.map((col) => ({
+    value: col.key,
+    label: col.label,
+    kind: "text" as const,
+  })),
+]);
+const assetSearchFields = computed(() => [
+  ...ASSET_SEARCH_FIELDS,
+  ...customColumnDefs.value.map((col) => ({
+    value: col.key,
+    label: col.label,
+    icon: "text",
+  })),
+]);
+const groupFieldsLabels = computed(
+  () => new Map(assetGroupFields.value.map((f) => [f.value, f.label])),
+);
+
+const searchText = ref("");
+const searchSelected = ref<string[]>(ASSET_SEARCH_FIELDS.map((f) => f.value));
+watch(customColumnDefs, (cols) => {
+  for (const col of cols) {
+    if (!searchSelected.value.includes(col.key)) searchSelected.value.push(col.key);
+  }
+});
+const searchParams = computed(() => ({
+  search_text: searchText.value.trim(),
+  search_fields: searchSelected.value.join(","),
+}));
 const viewFilter = ref(parseViewFilter(localStorage.getItem("ipc_assets_view_filter")));
 
 const savedGroupBy = localStorage.getItem("ipc_assets_group_by") || "";
 const groupBy = ref(
-  ASSET_GROUP_FIELDS.some((f) => f.value === savedGroupBy) ? savedGroupBy : "",
+  assetGroupFields.value.some((f) => f.value === savedGroupBy) ? savedGroupBy : "",
 );
 const savedSortRules = parseSortRules(localStorage.getItem("ipc_assets_sort_rules"));
 const sortRules = ref<SortRule[]>(
   savedSortRules.length
-    ? savedSortRules.filter((r) => ASSET_SORT_FIELDS.some((f) => f.value === r.field))
+    ? savedSortRules.filter((r) => assetSortFields.value.some((f) => f.value === r.field))
     : (() => {
         const legacy = localStorage.getItem("ipc_assets_sort_key") || "";
-        return ASSET_SORT_FIELDS.some((f) => f.value === legacy)
+        return assetSortFields.value.some((f) => f.value === legacy)
           ? [{ field: legacy, dir: localStorage.getItem("ipc_assets_sort_dir") === "asc" ? "asc" : "desc" }]
           : [];
       })(),
@@ -911,9 +960,128 @@ const canSelectMode = computed(
 );
 // 驳回状态的案件才显示「驳回通知时间 / 是否复审」两列
 const hasRejected = computed(() => items.value.some((item) => item.stage.includes("驳回")));
+
+interface AssetColumnDef {
+  key: string;
+  label: string;
+  visible: boolean;
+  fixed: boolean;
+  builtin?: boolean;
+  colClass: string;
+}
+
+const COLUMN_CLASS_MAP: Record<string, string> = {
+  name: "col-name",
+  patent_no: "col-no",
+  ip_type: "col-type",
+  first_inventor: "col-first-inventor",
+  inventors: "col-inventor",
+  company: "col-company",
+  agency: "col-agency",
+  stage: "col-stage",
+  owner: "col-owner",
+  filed_on: "col-date",
+  granted_on: "col-date",
+  legal_status: "col-legal",
+  fee_due: "col-date",
+  fee_amount: "col-fee",
+  fee_item: "col-fee-item",
+  note: "col-note",
+  case_no: "col-no",
+  center: "col-company",
+  application_no: "col-no",
+  grant_no: "col-no",
+  applicant: "col-agency",
+  rd_code: "col-no",
+  pledge_status: "col-type",
+  due_on: "col-date",
+  fee_status: "col-type",
+  document_count: "col-fee",
+  rejected_time: "col-date",
+  review: "col-review",
+};
+
+/** 设置数据尚未加载 / 旧缓存缺字段时的首屏兜底列，与后端内置列的默认可见项一致 */
+const FALLBACK_COLUMN_LABELS: [string, string][] = [
+  ["name", "知识产权名称"],
+  ["patent_no", "专利号"],
+  ["ip_type", "申请类型"],
+  ["first_inventor", "第一发明人"],
+  ["inventors", "发明人"],
+  ["company", "公司"],
+  ["agency", "代理公司"],
+  ["stage", "案件阶段"],
+  ["owner", "负责人"],
+  ["filed_on", "受理日期"],
+  ["granted_on", "授权日期"],
+  ["legal_status", "法律状态"],
+  ["fee_due", "缴费日期"],
+  ["fee_amount", "缴费金额"],
+  ["fee_item", "费用项目"],
+  ["note", "备注"],
+];
+
+const configuredColumns = computed<AssetColumnDef[]>(() => {
+  const stored = settingsStore.settings?.asset_columns?.columns ?? [];
+  const source: AssetColumnDef[] = stored.length
+    ? stored.map((col) => ({ ...col, colClass: COLUMN_CLASS_MAP[col.key] ?? "col-custom" }))
+    : FALLBACK_COLUMN_LABELS.map(([key, label]) => ({
+        key,
+        label,
+        visible: true,
+        fixed: key === "name",
+        builtin: true,
+        colClass: COLUMN_CLASS_MAP[key] ?? "col-custom",
+      }));
+  return source;
+});
+
+/** 实际渲染的列表列：完全由系统设置驱动，数量与顺序不固定 */
+const visibleColumns = computed<AssetColumnDef[]>(() => {
+  const configured = configuredColumns.value;
+  const list = configured.filter((col) => col.visible).map((col) => ({ ...col }));
+  if (hasRejected.value) {
+    for (const key of ["rejected_time", "review"]) {
+      if (list.some((col) => col.key === key)) continue;
+      const base = configured.find((col) => col.key === key);
+      const def: AssetColumnDef = {
+        key,
+        label: base?.label ?? (key === "rejected_time" ? "驳回通知时间" : "是否复审"),
+        visible: true,
+        fixed: false,
+        colClass: COLUMN_CLASS_MAP[key],
+      };
+      const noteIndex = list.findIndex((col) => col.key === "note");
+      if (noteIndex >= 0) list.splice(noteIndex, 0, def);
+      else list.push(def);
+    }
+  }
+  return list;
+});
+
 const columnCount = computed(
-  () => 18 + (selectMode.value ? 1 : 0) + (hasRejected.value ? 2 : 0),
+  () => visibleColumns.value.length + (selectMode.value ? 1 : 0) + 2,
 );
+
+function customValue(item: AssetBrief, key: string): string {
+  return String(item.custom_fields?.[key] ?? "");
+}
+
+function builtinTextValue(item: AssetBrief, key: string): string {
+  switch (key) {
+    case "case_no": return item.case_no;
+    case "application_no": return item.application_no;
+    case "grant_no": return item.grant_no;
+    case "applicant": return item.applicant;
+    case "center": return item.center;
+    case "rd_code": return item.rd_code;
+    case "pledge_status": return item.pledge_status;
+    case "due_on": return formatDate(item.due_on);
+    case "fee_status": return item.fee_status;
+    case "document_count": return String(item.document_count ?? 0);
+    default: return "";
+  }
+}
 const canBatch = computed(() => session.can("workflow_ops") && selectedIds.value.length > 0);
 const workflowPolicy = computed(() => settingsStore.workflowPolicy);
 const currentOperator = computed(() => settingsStore.currentOperator);
@@ -987,6 +1155,7 @@ async function selectAllList() {
       legal_status: filters.legal_status,
       ...dateFilterParams(),
       conditions: serializeViewFilter(viewFilter.value),
+      ...searchParams.value,
     });
     selectedIds.value = data.ids;
     ElMessage.success(`已选中当前筛选下的全部 ${data.total} 件案件`);
@@ -1155,11 +1324,11 @@ const rowIndexById = computed(() => {
 });
 
 const sortFieldLabel = computed(
-  () => ASSET_SORT_FIELDS.find((f) => f.value === sortKey.value)?.label || "",
+  () => assetSortFields.value.find((f) => f.value === sortKey.value)?.label || "",
 );
 const footSummary = computed(() => {
   if (groupBy.value) {
-    return `按${GROUP_FIELDS_LABELS.get(groupBy.value)}分组`;
+    return `按${groupFieldsLabels.value.get(groupBy.value)}分组`;
   }
   if (sortFieldLabel.value) {
     return `按${sortFieldLabel.value}${sortDir.value === "asc" ? "升序" : "降序"}`;
@@ -1178,6 +1347,7 @@ const hasFilters = computed(() =>
       filters.owner ||
       filters.legal_status ||
       (filters.date_field && filters.date_range.length) ||
+      searchText.value.trim() ||
       effectiveConditions(viewFilter.value).length,
   ),
 );
@@ -1205,6 +1375,7 @@ const activeCount = computed(
       filters.owner,
       filters.legal_status,
       filters.date_field && filters.date_range.length ? filters.date_field : "",
+      searchText.value.trim(),
     ].filter(Boolean).length + effectiveConditions(viewFilter.value).length,
 );
 
@@ -1265,6 +1436,7 @@ async function load() {
       order_dir: sortDir.value,
       sort_rules: serializeSortRules(sortRules.value),
       conditions: serializeViewFilter(viewFilter.value),
+      ...searchParams.value,
     });
     if (seq !== loadSeq) return;
     items.value = data.items;
@@ -1306,6 +1478,8 @@ function reset() {
   filters.date_field = "";
   filters.date_range = [];
   companyCascade.value = [];
+  searchText.value = "";
+  searchSelected.value = assetSearchFields.value.map((f) => f.value);
   viewFilter.value = emptyViewFilter();
   page.value = 1;
   advancedOpen.value = false;
@@ -1414,8 +1588,8 @@ async function batchDelete() {
   await load();
 }
 
-/** 导出字段目录（与后端 export_service.FIELD_CATALOG 一致） */
-const EXPORT_FIELDS: { key: string; label: string }[] = [
+/** 导出字段目录（内置字段，与后端 export_service.FIELD_CATALOG 一致） */
+const BASE_EXPORT_FIELDS: { key: string; label: string }[] = [
   { key: "case_no", label: "案件编号" },
   { key: "name", label: "专利名称" },
   { key: "ip_type", label: "申请类型" },
@@ -1438,6 +1612,11 @@ const EXPORT_FIELDS: { key: string; label: string }[] = [
   { key: "note", label: "备注" },
   { key: "document_count", label: "文件数" },
 ];
+/** 导出字段 = 内置字段 + 系统设置中的自定义字段 */
+const exportFieldDefs = computed(() => [
+  ...BASE_EXPORT_FIELDS,
+  ...customColumnDefs.value.map((col) => ({ key: col.key, label: col.label })),
+]);
 
 const exportOpen = ref(false);
 const exportLoading = ref(false);
@@ -1451,17 +1630,17 @@ const selExportLoading = ref(false);
 const selExportFields = ref<Record<string, boolean>>({});
 
 const selExportCount = computed(
-  () => EXPORT_FIELDS.filter((field) => selExportFields.value[field.key]).length,
+  () => exportFieldDefs.value.filter((field) => selExportFields.value[field.key]).length,
 );
 
 function openSelectionExport() {
   if (!selectedIds.value.length) return;
-  for (const field of EXPORT_FIELDS) selExportFields.value[field.key] = true;
+  for (const field of exportFieldDefs.value) selExportFields.value[field.key] = true;
   selExportOpen.value = true;
 }
 
 function toggleSelExportFields(value: boolean) {
-  for (const field of EXPORT_FIELDS) selExportFields.value[field.key] = value;
+  for (const field of exportFieldDefs.value) selExportFields.value[field.key] = value;
 }
 
 async function confirmSelectionExport() {
@@ -1473,7 +1652,7 @@ async function confirmSelectionExport() {
   try {
     await api.exportSelection(
       [...selectedIds.value],
-      EXPORT_FIELDS.filter((field) => selExportFields.value[field.key]).map((f) => f.key),
+      exportFieldDefs.value.filter((field) => selExportFields.value[field.key]).map((f) => f.key),
     );
     selExportOpen.value = false;
     ElMessage.success(`已导出 ${selectedIds.value.length} 件案件的 Excel 表格`);
@@ -1485,16 +1664,16 @@ async function confirmSelectionExport() {
 }
 
 function openExport() {
-  for (const field of EXPORT_FIELDS) exportFields.value[field.key] = true;
+  for (const field of exportFieldDefs.value) exportFields.value[field.key] = true;
   exportOpen.value = true;
 }
 
 const exportSelectedCount = computed(
-  () => EXPORT_FIELDS.filter((field) => exportFields.value[field.key]).length,
+  () => exportFieldDefs.value.filter((field) => exportFields.value[field.key]).length,
 );
 
 function toggleExportFields(value: boolean) {
-  for (const field of EXPORT_FIELDS) exportFields.value[field.key] = value;
+  for (const field of exportFieldDefs.value) exportFields.value[field.key] = value;
 }
 
 async function confirmExport() {
@@ -1504,8 +1683,8 @@ async function confirmExport() {
   }
   exportLoading.value = true;
   try {
-    const { aiReport } = await api.exportAssets({
-      fields: EXPORT_FIELDS.filter((field) => exportFields.value[field.key]).map((f) => f.key),
+    const { aiReport, aiModel } = await api.exportAssets({
+      fields: exportFieldDefs.value.filter((field) => exportFields.value[field.key]).map((f) => f.key),
       search: filters.search,
       stage: filters.stage,
       ip_type: filters.ip_type,
@@ -1519,10 +1698,12 @@ async function confirmExport() {
       ai_prompt: exportAiPrompt.value.trim(),
     });
     exportOpen.value = false;
-    if (exportUseAi.value && !aiReport) {
-      ElMessage.warning("导出成功，但 AI 分析未生成（未配置或调用失败），已导出数据与图表");
+    if (exportUseAi.value && aiModel === "本地规则") {
+      ElMessage.warning("导出成功（AI 服务暂不可用，已用本地规则生成分析报告）");
+    } else if (exportUseAi.value && aiReport) {
+      ElMessage.success(`导出成功（AI 分析由 ${aiModel || "大模型"} 生成），压缩包已开始下载`);
     } else if (exportUseAi.value) {
-      ElMessage.success("导出成功（含 AI 分析报告），压缩包已开始下载");
+      ElMessage.warning("导出成功，但 AI 分析未生成（已导出数据与图表）");
     } else {
       ElMessage.success("导出成功，压缩包已开始下载");
     }
@@ -1574,6 +1755,13 @@ watch(
   },
   { flush: "sync" },
 );
+
+// 工具条「搜索」：输入词或调整字段范围后立即全量重查
+watch([searchText, searchSelected], () => {
+  if (syncingFromRoute) return;
+  page.value = 1;
+  load();
+});
 
 onMounted(() => {
   void settingsStore.load();
@@ -2164,6 +2352,22 @@ watch(
 
 .col-note {
   width: 116px;
+}
+
+/* 自定义列表字段：宽度随内容自适应，长文本换行并保留完整值 */
+.col-custom {
+  width: 130px;
+}
+
+.data-table td.custom-col {
+  white-space: normal;
+  text-align: left;
+}
+
+.data-table td.custom-col .cell-wrap {
+  min-width: 100px;
+  max-width: 220px;
+  font-size: var(--fs-xs);
 }
 
 .col-op {

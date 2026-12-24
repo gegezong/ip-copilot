@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -39,6 +40,39 @@ SUBMITTABLE = (VERDICT_OK, VERDICT_CONFIRM)
 
 FALLBACK_STAGE = "撰写中"
 FALLBACK_STATUS = "未提交"
+
+# 已被内置列消费的 Excel 表头；未列出的列名全部作为自定义列表字段采集并自动登记
+KNOWN_EXCEL_HEADERS = {
+    "序号", "编号", "案件编号", "知识产权名称", "专利名称", "案件名称", "名称",
+    "授权号", "专利号", "申请号", "类别", "类型", "专利类型",
+    "受理日期", "受理时间", "申请日", "申请日期", "授权日期", "授权日",
+    "专利事务所", "代理机构", "代理公司", "申请中心", "所属中心", "备注",
+    "第一发明人", "提供人", "发明人", "申请人", "当前进展", "申请状态",
+    "提交代理时间", "研发线", "公司", "所属公司", "负责人", "案件阶段",
+    "法律状态", "缴费金额", "费用项目", "驳回通知时间", "是否复审",
+}
+
+
+def _custom_excel_values(row: pd.Series, columns: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """提取 Excel 新增列的值与列名映射（列名 -> 自定义字段键由 settings_service 统一生成）。"""
+    values: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    for raw_col in columns:
+        name = text(raw_col)
+        if (
+            not name
+            or name.startswith("Unnamed:")
+            or name in KNOWN_EXCEL_HEADERS
+            or name.endswith("缴费日期")
+        ):
+            continue
+        value = text(row.get(raw_col))
+        if not value:
+            continue
+        key = settings_service.custom_field_key(name)
+        values[key] = value
+        labels[key] = name
+    return values, labels
 
 # 分表 -> (解析模式, 默认公司, 案件编号前缀)
 FIXED_SPECS: dict[str, tuple[str, str, str]] = {
@@ -210,9 +244,13 @@ def _parse_row(
     if center == "研发线" or center == asset_company:
         center = ""
 
+    custom_values, custom_labels = _custom_excel_values(row, columns)
+
     return {
         "key": f"{sheet}::{excel_row}",
         "sheet": sheet,
+        "custom": custom_values,
+        "custom_labels": custom_labels,
         "excel_row": excel_row,
         "name": name,
         "patent_no": patent_no,
@@ -291,6 +329,10 @@ def parse_excel(path: Path, session: Session | None = None) -> dict:
             }
         )
 
+    discovered: dict[str, str] = {}
+    for item in rows:
+        discovered.update(item.get("custom_labels") or {})
+
     return {
         "total_rows": len(rows),
         "submittable": sum(1 for item in rows if item["verdict"] in SUBMITTABLE),
@@ -298,6 +340,9 @@ def parse_excel(path: Path, session: Session | None = None) -> dict:
         "sheets": sheets,
         "rows": rows,
         "warnings": warnings,
+        "discovered_columns": [
+            {"key": key, "label": label} for key, label in discovered.items()
+        ],
     }
 
 
@@ -305,6 +350,28 @@ def _fill(asset: IpAsset, fields: dict) -> None:
     for key, value in fields.items():
         if value not in (None, ""):
             setattr(asset, key, value)
+
+
+def _merge_custom(asset: IpAsset, item: dict, allowed_keys: set[str]) -> None:
+    """把导入行的自定义列值合并写入案件；未导入的列保留原值。"""
+    values = item.get("custom") or {}
+    if not isinstance(values, dict):
+        return
+    cleaned = {
+        str(key): text(value)
+        for key, value in values.items()
+        if key in allowed_keys and text(value)
+    }
+    if not cleaned:
+        return
+    try:
+        stored = json.loads(asset.custom_fields or "{}")
+        if not isinstance(stored, dict):
+            stored = {}
+    except (ValueError, TypeError):
+        stored = {}
+    stored.update(cleaned)
+    asset.custom_fields = json.dumps(stored, ensure_ascii=False)
 
 
 def _add_fee_deadline(session: Session, asset: IpAsset, fee_on: date, verified: bool) -> bool:
@@ -347,6 +414,14 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
         if asset.name
     }
     known_stages = _known_options(session, "stage")
+    # 先按本次导入识别到的新增列名登记自定义列表字段，再写入每行值
+    discovered_labels: dict[str, str] = {}
+    for item in rows:
+        labels = item.get("custom_labels") or {}
+        if isinstance(labels, dict):
+            discovered_labels.update({str(k): str(v) for k, v in labels.items()})
+    _settings_service.register_custom_columns(session, list(discovered_labels.values()))
+    allowed_custom = set(discovered_labels)
 
     result: dict = {
         "submitted": len(rows),
@@ -420,9 +495,11 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
                         matched.pledge_status = "是"
                         if fields["note"] and fields["note"] not in matched.note:
                             matched.note = f"{matched.note}；质押{fields['note']}".strip("；")
+                        _merge_custom(matched, item, allowed_custom)
                         outcome = ("updated", "")
                 elif matched is not None:
                     _fill(matched, fields)
+                    _merge_custom(matched, item, allowed_custom)
                     outcome = ("updated", "")
                 else:
                     prefix = SUMMARY_CODES.get(sheet) or FIXED_SPECS.get(sheet, ("", "", "IM"))[2]
@@ -450,6 +527,14 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
                         note=fields["note"],
                         source_sheet=sheet,
                         source_row=int(item.get("excel_row") or 0),
+                        custom_fields=json.dumps(
+                            {
+                                str(k): text(v)
+                                for k, v in (item.get("custom") or {}).items()
+                                if k in allowed_custom and text(v)
+                            },
+                            ensure_ascii=False,
+                        ),
                     )
                     session.add(target)
                     session.flush()

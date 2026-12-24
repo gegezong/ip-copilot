@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -406,13 +407,12 @@ def delete_conversation(session: Session, conversation_id: int) -> bool:
     return True
 
 
-async def _call_model(
-    messages: list[dict], max_tokens: int = 1500, model: str | None = None
+async def _call_spec(
+    messages: list[dict], max_tokens: int, spec: ModelSpec
 ) -> str:
-    spec = resolve_model(model)
     api_key = spec.resolved_api_key
     if not api_key:
-        raise HTTPException(status_code=503, detail="未配置 AI_API_KEY，已回退本地规则")
+        raise HTTPException(status_code=503, detail="未配置 AI_API_KEY")
     url = spec.resolved_base_url.rstrip("/") + "/chat/completions"
     payload = {
         "model": spec.model,
@@ -456,14 +456,64 @@ async def _call_model(
     return str(content).strip()
 
 
+async def _call_model(
+    messages: list[dict], max_tokens: int = 1500, model: str | None = None
+) -> str:
+    spec = resolve_model(model)
+    if not spec.resolved_api_key:
+        raise HTTPException(status_code=503, detail="未配置 AI_API_KEY，已回退本地规则")
+    return await _call_spec(messages, max_tokens=max_tokens, spec=spec)
+
+
+def _fallback_candidates(model: str | None = None) -> list[ModelSpec]:
+    """按「首选模型 → AI_MODELS 中其余可用模型」排列候选。"""
+    options = model_options()
+    wanted = model.strip() if model else settings.ai_model.strip()
+    ordered: list[ModelSpec] = []
+    if wanted:
+        ordered.extend(spec for spec in options if spec.model == wanted)
+    ordered.extend(spec for spec in options if spec.model != wanted)
+    return [spec for spec in ordered if spec.resolved_api_key]
+
+
+async def complete_with_fallback(
+    messages: list[dict], max_tokens: int = 8000, model: str | None = None
+) -> tuple[str, ModelSpec]:
+    """通用模型调用：首选模型失败时自动依次尝试 AI_MODELS 中的其他可用模型。
+
+    返回 (模型输出, 实际成功的模型配置)；全部不可用时抛出最后一个错误。
+    """
+    candidates = _fallback_candidates(model)
+    if not candidates:
+        raise HTTPException(status_code=503, detail="未配置 AI_API_KEY，已回退本地规则")
+
+    logger = logging.getLogger("uvicorn.error")
+    last_error: Exception | None = None
+    for spec in candidates:
+        try:
+            content = await _call_spec(messages, max_tokens=max_tokens, spec=spec)
+            return content, spec
+        except Exception as exc:
+            last_error = exc
+            reason = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            logger.warning("AI 模型 %s 调用失败，切换备选模型：%s", spec.model, reason)
+    raise HTTPException(
+        status_code=502,
+        detail=f"全部 {len(candidates)} 个 AI 模型均不可用：{last_error}",
+    )
+
+
 async def complete(
     messages: list[dict], max_tokens: int = 8000, model: str | None = None
 ) -> str:
-    """通用模型调用：供导出分析等非对话场景复用。
+    """通用模型调用：供导出分析等非对话场景复用，自动切换可用备选模型。
 
     思考模型的 max_tokens 包含思考消耗，需留足余量避免 content 为空。
     """
-    return await _call_model(messages, max_tokens=max_tokens, model=model)
+    content, _ = await complete_with_fallback(
+        messages, max_tokens=max_tokens, model=model
+    )
+    return content
 
 
 async def send_message(
@@ -504,17 +554,15 @@ async def send_message(
 
     sources: list[dict] = []
     mode = "大模型"
+    used_spec = spec
     try:
-        answer = await _call_model(messages, model=spec.model)
+        answer, used_spec = await complete_with_fallback(messages, model=spec.model)
         sources = _detect_sources(session, conversation, answer)
-    except HTTPException as exc:
-        if exc.status_code == 503:
-            fallback = ip_service.chat_answer(session, content, conversation.asset_id)
-            answer = fallback["answer"]
-            sources = fallback["sources"]
-            mode = "本地规则"
-        else:
-            raise
+    except HTTPException:
+        fallback = ip_service.chat_answer(session, content, conversation.asset_id)
+        answer = fallback["answer"]
+        sources = fallback["sources"]
+        mode = "本地规则"
 
     assistant_message = ChatMessage(
         conversation_id=conversation.id,
@@ -531,7 +579,7 @@ async def send_message(
         "conversation_id": conversation.id,
         "title": conversation.title,
         "mode": mode,
-        "model": spec.model if mode == "大模型" else "本地规则",
+        "model": used_spec.model if mode == "大模型" else "本地规则",
         "user": _message_payload(user_message),
         "assistant": _message_payload(assistant_message),
     }

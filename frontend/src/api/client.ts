@@ -26,7 +26,6 @@ import type {
   TeamMemberInput,
   TeamPayload,
   TransitionInput,
-  WorkflowPayload,
 } from "@/types/ip";
 import type {
   DuplicateStrategy,
@@ -78,6 +77,34 @@ export interface ReadyResponse {
 
 const BASE = "/api/v1";
 
+/** 把 FastAPI 的 detail（字符串或 422 校验错误数组）转成可读提示 */
+export function extractDetail(data: unknown): string {
+  if (typeof data === "string") return data.trim();
+  if (!data || typeof data !== "object") return "";
+  const detail = (data as { detail?: unknown }).detail;
+  if (typeof detail === "string") return detail.trim();
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (!item || typeof item !== "object") return "";
+        const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+        const field = Array.isArray(loc) ? String(loc[loc.length - 1] ?? "") : "";
+        let text = typeof msg === "string" ? msg : "";
+        if (/valid date/i.test(text)) text = "日期格式不正确";
+        else if (/Field required/i.test(text)) text = "缺少必填项";
+        else if (/should be a (valid )?(integer|number)/i.test(text)) text = "请输入有效数字";
+        return text ? (field ? `${field}：${text}` : text) : "";
+      })
+      .filter(Boolean);
+    return messages.slice(0, 3).join("；");
+  }
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const message = (detail as { message?: unknown }).message;
+    return typeof message === "string" ? message.trim() : "";
+  }
+  return "";
+}
+
 function normalizeError(status: number, detail: string): string {
   const message = (detail || "").trim();
   if (message && message.toLowerCase() !== "not found") return message;
@@ -102,8 +129,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let detail = "";
     try {
-      const data = (await response.json()) as { detail?: string };
-      detail = data.detail ?? "";
+      detail = extractDetail(await response.json());
     } catch {
       detail = "";
     }
@@ -224,6 +250,13 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(config),
     }),
+  assetColumns: () =>
+    request<import("@/types/system").AssetColumnsConfig>("/settings/asset-columns"),
+  updateAssetColumns: (config: import("@/types/system").AssetColumnsConfig) =>
+    request<import("@/types/system").AssetColumnsConfig>("/settings/asset-columns", {
+      method: "PUT",
+      body: JSON.stringify(config),
+    }),
   updateAnnualFee: (rule: AnnualFeeRule) =>
     request<AnnualFeeRule>("/settings/annual-fee", {
       method: "PUT",
@@ -262,7 +295,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -291,6 +324,9 @@ export const api = {
     conditions?: string;
     /** 多条排序规则（JSON 字符串，数组顺序即优先级） */
     sort_rules?: string;
+    /** 工具条搜索词与选中字段范围（逗号分隔） */
+    search_text?: string;
+    search_fields?: string;
   }) => request<AssetPage>(`/assets${query(params)}`),
   assetIds: (params: {
     search?: string;
@@ -305,6 +341,8 @@ export const api = {
     date_from?: string;
     date_to?: string;
     conditions?: string;
+    search_text?: string;
+    search_fields?: string;
   }) => request<{ ids: number[]; total: number }>(`/assets/ids${query(params)}`),
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>("/auth/change-password", {
@@ -379,7 +417,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -401,7 +439,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -423,7 +461,6 @@ export const api = {
       }[];
     };
   },
-  workflow: () => request<WorkflowPayload>("/workflow/board"),
   deadlines: (scope = "all") =>
     request<{ metrics: Overview["metrics"]; items: import("@/types/ip").DeadlineItem[] }>(
       `/deadlines${query({ scope })}`,
@@ -611,7 +648,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -632,7 +669,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -692,7 +729,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -749,24 +786,35 @@ export const api = {
     use_ai?: boolean;
     /** 可选：AI 分析的自定义要求，追加到默认分析规则之上 */
     ai_prompt?: string;
-  }): Promise<{ aiReport: boolean }> => {
+  }): Promise<{ aiReport: boolean; aiModel: string }> => {
     const response = await fetch(`${BASE}/assets/export`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
-      body: JSON.stringify(payload),
+      // 未选日期时列表页会传空字符串，后端日期字段只接受 YYYY-MM-DD 或 null
+      body: JSON.stringify({
+        ...payload,
+        date_from: payload.date_from || null,
+        date_to: payload.date_to || null,
+      }),
     });
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
       throw new Error(detail || `导出失败：${response.status}`);
     }
-    // 后端在 AI 分析实际未生成时回传 0，前端据此给出准确提示
+    // 后端回传 AI 报告是否生成及实际使用的模型（主模型失败时会自动切备选）
     const aiReport = response.headers.get("X-AI-Report") === "1";
+    let aiModel = "";
+    try {
+      aiModel = decodeURIComponent(response.headers.get("X-AI-Model") || "");
+    } catch {
+      aiModel = response.headers.get("X-AI-Model") || "";
+    }
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -779,7 +827,7 @@ export const api = {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    return { aiReport };
+    return { aiReport, aiModel };
   },
 
   /** 局部导出：仅导出勾选案件的纯 Excel 表格（无图表与 AI 分析） */
@@ -793,7 +841,7 @@ export const api = {
     if (!response.ok) {
       let detail = "";
       try {
-        detail = ((await response.json()) as { detail?: string }).detail ?? "";
+        detail = extractDetail(await response.json());
       } catch {
         detail = "";
       }
@@ -826,7 +874,7 @@ async function requestNoContent(path: string, init: RequestInit): Promise<void> 
   if (!response.ok) {
     let detail = "";
     try {
-      detail = ((await response.json()) as { detail?: string }).detail ?? "";
+      detail = extractDetail(await response.json());
     } catch {
       detail = "";
     }

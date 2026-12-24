@@ -91,6 +91,12 @@ class AssetExportRequest(BaseModel):
     # 可选：AI 分析的自定义要求，追加到默认分析规则之上；为空则仅按默认规则生成
     ai_prompt: str = ""
 
+    @field_validator("date_from", "date_to", mode="before")
+    @classmethod
+    def _blank_date_as_none(cls, value: object) -> object:
+        """列表页未选日期时会传空字符串，与 date | None 字段统一按「不限」处理。"""
+        return None if value == "" else value
+
 
 class AssetSelectionExportRequest(BaseModel):
     """局部导出：仅导出勾选的案件，生成不含图表与 AI 的纯 Excel 表格。"""

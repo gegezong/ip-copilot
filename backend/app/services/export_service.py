@@ -57,10 +57,30 @@ def _fmt_date(value) -> str:
     return str(value)[:10]
 
 
-def _resolve_fields(fields: list[str]) -> list[str]:
+def _catalog(session) -> dict[str, tuple[str, object]]:
+    """内置字段目录 + 系统设置中登记的自定义列表字段。"""
+    from app.services import settings_service
+
+    catalog = dict(FIELD_CATALOG)
+    try:
+        columns = settings_service.get_asset_columns(session)["columns"]
+    except Exception:  # noqa: BLE001 - 配置损坏时仍可导出内置字段
+        return catalog
+    for col in columns:
+        key = col.get("key") or ""
+        label = col.get("label") or ""
+        if key.startswith("cf_") and label:
+            catalog[key] = (
+                label,
+                lambda r, k=key: (r.get("custom_fields") or {}).get(k, ""),
+            )
+    return catalog
+
+
+def _resolve_fields(fields: list[str], catalog: dict[str, tuple[str, object]]) -> list[str]:
     """校验并保序返回字段；为空或全部非法时回退为目录全量。"""
-    valid = [key for key in fields if key in FIELD_CATALOG]
-    return valid or list(FIELD_CATALOG)
+    valid = [key for key in fields if key in catalog]
+    return valid or list(catalog)
 
 
 def _collect_rows(session, payload) -> list[dict]:
@@ -121,13 +141,19 @@ def _header_style(cell) -> None:
     cell.alignment = Alignment(horizontal="center", vertical="center")
 
 
-def _build_xlsx(rows: list[dict], fields: list[str], stats: dict) -> bytes:
+def _build_xlsx(
+    rows: list[dict],
+    fields: list[str],
+    stats: dict,
+    catalog: dict[str, tuple[str, object]] | None = None,
+) -> bytes:
+    catalog = catalog or FIELD_CATALOG
     wb = Workbook()
     ws = wb.active
     ws.title = "案件数据"
 
     for col, key in enumerate(fields, start=1):
-        label = FIELD_CATALOG[key][0]
+        label = catalog[key][0]
         cell = ws.cell(row=1, column=col, value=label)
         _header_style(cell)
         width = max(12, min(30, len(label) * 2 + 6))
@@ -139,7 +165,7 @@ def _build_xlsx(rows: list[dict], fields: list[str], stats: dict) -> bytes:
 
     for r_idx, row in enumerate(rows, start=2):
         for c_idx, key in enumerate(fields, start=1):
-            value = FIELD_CATALOG[key][1](row)
+            value = catalog[key][1](row)
             cell = ws.cell(row=r_idx, column=c_idx, value=value if value != "" else None)
             cell.font = Font(name="微软雅黑", size=10)
             if key == "fee_amount":
@@ -394,8 +420,63 @@ def _normalize_analysis(raw: dict) -> dict | None:
     return result
 
 
+def _local_analysis(stats: dict, reason: str = "") -> dict:
+    """所有大模型均不可用时的本地规则兜底：基于全量统计生成同样结构的分析报告。"""
+    def top(key: str, limit: int = 3) -> list[tuple[str, int]]:
+        items = stats.get(key) or []
+        if not isinstance(items, list):
+            return []
+        return [(str(name), int(count)) for name, count in items[:limit]]
+
+    total = sum(count for _, count in top("stage", 20))
+
+    insights: list[str] = []
+    if top("stage"):
+        insights.append(
+            "案件阶段分布：" + "、".join(f"{name} {count} 件" for name, count in top("stage"))
+        )
+    if top("type"):
+        insights.append(
+            "申请类型分布：" + "、".join(f"{name} {count} 件" for name, count in top("type"))
+        )
+    if top("company"):
+        insights.append(
+            "主要申请主体：" + "、".join(f"{name} {count} 件" for name, count in top("company"))
+        )
+    if not insights:
+        insights.append("当前筛选范围内暂无案件数据可供分析。")
+
+    plan: list[str] = []
+    in_progress = dict(stats.get("stage") or []).get("撰写中", 0) + dict(
+        stats.get("stage") or []
+    ).get("审核中", 0)
+    if in_progress:
+        plan.append(f"优先跟进撰写中与审核中的 {in_progress} 件案件，确保按期提交与答复。")
+    if top("company", 1):
+        plan.append(f"重点关注占比最高的「{top('company', 1)[0][0]}」主体案件进展与费用节点。")
+    plan.append("定期核对法律状态与官方期限，避免临期遗漏。")
+
+    summary = (
+        f"本次导出共 {total} 件案件。"
+        + ("；".join(insights[:2]) if insights else "")
+    )
+    charts = []
+    for key, title in (("stage", "案件阶段分布"), ("type", "申请类型分布")):
+        items = top(key, 8)
+        if items:
+            charts.append({"title": title, "type": "bar", "data": [[k, v] for k, v in items]})
+    return {
+        "summary": summary,
+        "insights": insights,
+        "plan": plan,
+        "charts": charts,
+        "model": "本地规则",
+        "reason": reason,
+    }
+
+
 async def generate_analysis(session, payload) -> dict | None:
-    """调用大模型生成导出分析；未配置 Key 或调用失败时返回 None（优雅降级）。"""
+    """调用大模型生成导出分析；主模型失败自动切换备选，全部失败时用本地规则兜底。"""
     custom = (payload.ai_prompt or "").strip()
     rows = _collect_rows(session, payload)
     stats = _build_stats(rows)
@@ -432,29 +513,47 @@ async def generate_analysis(session, payload) -> dict | None:
 
     from app.services import ai_service
 
+    reason = ""
     try:
-        content = await ai_service.complete(
+        content, spec = await ai_service.complete_with_fallback(
             [
                 {"role": "system", "content": _ANALYSIS_SYSTEM},
                 {"role": "user", "content": user_text},
             ]
         )
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.I)
         analysis = json.loads(cleaned)
-        return _normalize_analysis(analysis) if isinstance(analysis, dict) else None
-    except Exception:
-        import logging
+        normalized = _normalize_analysis(analysis) if isinstance(analysis, dict) else None
+        if normalized:
+            normalized["model"] = spec.model
+            return normalized
+        reason = "模型返回内容无法解析为分析报告"
+    except Exception as exc:
+        reason = exc.detail if hasattr(exc, "detail") else str(exc)
 
-        logging.getLogger("uvicorn.error").exception("AI 导出分析生成失败，已降级为不含 AI 报告")
-        return None
+    import logging
+
+    logging.getLogger("uvicorn.error").warning(
+        "AI 导出分析全部大模型不可用，改用本地规则兜底：%s", reason
+    )
+    return _local_analysis(stats, reason)
 
 
 def _ai_section_html(analysis: dict) -> str:
     esc = _html_mod.escape
     insights = "".join(f"<li>{esc(str(item))}</li>" for item in (analysis.get("insights") or []))
     plan = "".join(f"<li>{esc(str(item))}</li>" for item in (analysis.get("plan") or []))
+    model = str(analysis.get("model") or "")
+    local = model == "本地规则"
+    title = "数据分析报告（本地规则）" if local else "AI 分析报告"
+    source = (
+        f'本地统计生成（大模型暂不可用：{esc(str(analysis.get("reason") or ""))}）'
+        if local
+        else f"由 {esc(model)} 生成"
+    )
     return (
-        '<div class="ai-card"><h2>AI 分析报告</h2>'
+        f'<div class="ai-card"><h2>{title}</h2>'
+        f'<p class="ai-meta">{source}</p>'
         f'<p class="ai-summary">{esc(analysis.get("summary") or "")}</p>'
         '<div class="ai-cols">'
         f'<div class="ai-col"><h3>关键洞察</h3><ul>{insights}</ul></div>'
@@ -466,7 +565,11 @@ def _ai_section_html(analysis: dict) -> str:
 
 
 def _build_analysis_md(analysis: dict, custom_prompt: str) -> str:
-    lines = ["# 专利案件 AI 分析报告", "", f"生成时间：{date.today().isoformat()}", ""]
+    model = str(analysis.get("model") or "")
+    title = "专利案件数据分析报告（本地规则）" if model == "本地规则" else "专利案件 AI 分析报告"
+    lines = ["# " + title, "", f"生成时间：{date.today().isoformat()}", ""]
+    if model:
+        lines += [f"生成模型：{model}", ""]
     if custom_prompt:
         lines += [f"自定义分析要求：{custom_prompt}", ""]
     lines += ["## 核心总结", "", analysis.get("summary") or "", ""]
@@ -514,6 +617,7 @@ __ECHARTS__
   .ai-card { margin: 20px 36px 0; border: 1px solid #edf0e9; border-radius: 14px; padding: 18px 20px;
              background: linear-gradient(180deg, #f8faf5 0%, #ffffff 120px); }
   .ai-card h2 { font-size: 16px; color: #2e5b45; margin-bottom: 10px; }
+  .ai-meta { font-size: 12px; color: #7c857d; margin-bottom: 10px; }
   .ai-summary { font-size: 13.5px; line-height: 1.8; color: #333a34; margin-bottom: 14px;
                 padding: 12px 14px; background: #eef4ea; border-radius: 10px; }
   .ai-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -816,7 +920,14 @@ renderTable();
 """
 
 
-def _build_html(rows: list[dict], fields: list[str], stats: dict, analysis: dict | None = None) -> bytes:
+def _build_html(
+    rows: list[dict],
+    fields: list[str],
+    stats: dict,
+    analysis: dict | None = None,
+    catalog: dict[str, tuple[str, object]] | None = None,
+) -> bytes:
+    catalog = catalog or FIELD_CATALOG
     echarts_tag = _echarts_script()
     data = {
         "total": len(rows),
@@ -826,8 +937,8 @@ def _build_html(rows: list[dict], fields: list[str], stats: dict, analysis: dict
         "year": stats["year"],
         "center": stats.get("center"),
         "center_total": stats.get("center_total"),
-        "fields": [FIELD_CATALOG[key][0] for key in fields],
-        "rows": [[FIELD_CATALOG[key][1](row) for key in fields] for row in rows],
+        "fields": [catalog[key][0] for key in fields],
+        "rows": [[catalog[key][1](row) for key in fields] for row in rows],
         "ai_charts": (analysis.get("charts") or [])[:3] if analysis else [],
     }
     ai_section = _ai_section_html(analysis) if analysis else ""
@@ -848,7 +959,8 @@ def _build_html(rows: list[dict], fields: list[str], stats: dict, analysis: dict
 
 
 def export_assets(session, payload, analysis: dict | None = None) -> tuple[bytes, str]:
-    fields = _resolve_fields(payload.fields or [])
+    catalog = _catalog(session)
+    fields = _resolve_fields(payload.fields or [], catalog)
     rows = _collect_rows(session, payload)
     stats = _build_stats(rows)
 
@@ -859,8 +971,8 @@ def export_assets(session, payload, analysis: dict | None = None) -> tuple[bytes
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(xlsx_name, _build_xlsx(rows, fields, stats))
-        zf.writestr(html_name, _build_html(rows, fields, stats, analysis))
+        zf.writestr(xlsx_name, _build_xlsx(rows, fields, stats, catalog))
+        zf.writestr(html_name, _build_html(rows, fields, stats, analysis, catalog))
         if analysis:
             zf.writestr(
                 "AI分析报告.md",
@@ -878,12 +990,13 @@ def export_selection(session, ids: list[int], fields: list[str]) -> tuple[bytes,
 
     所选案件不存在或已全部被删除时抛出 LookupError，由路由层转为 404。
     """
-    resolved = _resolve_fields(fields)
+    catalog = _catalog(session)
+    resolved = _resolve_fields(fields, catalog)
     result = ip_service.list_assets(session, asset_ids=ids, page=1, page_size=len(ids) + 1)
     rows = result["items"]
     if not rows:
         raise LookupError("所选案件不存在或已被删除")
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    content = _build_xlsx(rows, resolved, None)
+    content = _build_xlsx(rows, resolved, None, catalog)
     return content, f"局部导出_{stamp}.xlsx"

@@ -32,7 +32,7 @@ IP Copilot 把专利全生命周期拉进一个工作台，**离线运行**、**
 | 模块 | 一句话 | 亮点 |
 |------|--------|------|
 | 📋 台账管理 | 案件清单、筛选、批量处理 | 按类型/公司/中心/阶段/负责人多维筛选；终态自动聚合；Excel 导入自动同步字典 |
-| 🔄 流程管理 | 阶段推进、法律状态联动 | 字典驱动法律状态，按专利生命周期排序（待核实 → 申请中 → 已受理 → 有效 → 被驳回/失效） |
+| 🔄 流程操作 | 阶段推进、法律状态联动（案件详情内） | 字典驱动法律状态，按专利生命周期排序（待核实 → 申请中 → 已受理 → 有效 → 被驳回/失效） |
 | 📅 期限预警 | 官方期限 + 内部截止日 | 实时计算剩余天数；钉钉群机器人定时推送；过期/临期/待核实分级展示 |
 | ✅ 待办复核 | 任务指派、复核工作台 | 待办卡片式展示；复核记录时间轴留痕 |
 | 📊 数据概览 | 仪表盘 + 导出 | ECharts 可视化；导出 .xlsx 内嵌图表 |
@@ -59,10 +59,6 @@ IP Copilot 把专利全生命周期拉进一个工作台，**离线运行**、**
 **案件详情** — 完整过程留痕，任何人都能追溯
 
 ![案件详情](./UI/04-案件详情.png)
-
-**流程管理** — 阶段推进、法律状态自动同步
-
-![流程管理](./UI/05-流程管理.png)
 
 **期限管理** — 官方/内部双轨预警
 
@@ -161,12 +157,22 @@ npm run dev                       # 默认 http://localhost:5173
 
 Vite 已配置 `/api` 代理到 `http://127.0.0.1:8000`。
 
-### 生产部署
+### 生产部署（单端口）
+
+前端已构建在 `frontend/dist/` 中，后端直接托管静态资源，单进程单端口即可运行：
 
 ```bash
-cd frontend && npm run build        # 输出 dist/
-cd backend && python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+pip install -r requirements.txt      # 根目录 requirements.txt（Python 3.12）
+python main.py                       # 默认监听 0.0.0.0:$PORT（未设置时 3000）
 ```
+
+### High Fashion AI 平台部署说明
+
+- 入口：根目录 `main.py`（`Procfile`: `web: python main.py`），监听 `0.0.0.0:${PORT:-3000}`，前后端同源，前端请求统一走相对路径 `/api/v1/...`。
+- 运行环境：Linux x64，Python 3.12（见 `.python-version`）；平台按根目录 `requirements.txt` 安装依赖，无需再执行前端构建。
+- 持久化：根文件系统只读，运行期写入全部位于 `/data`（`/data/ip_copilot.db`、`/data/uploads`、`/data/backups`、`/data/logs`），缓存与临时文件写入 `/tmp`。这些路径可通过 `DATA_DIR`、`UPLOAD_DIR`、`BACKUP_DIR`、`LOG_DIR`、`DATABASE_URL` 覆盖。
+- 初始数据：随包携带 `data/seed/ip_copilot.db`，首次启动且 `/data/ip_copilot.db` 不存在时自动复制到 `/data`，并执行 `alembic upgrade head`（已是最新时为快速空操作）。
+- 可选环境变量：`AI_API_KEY`（留空则 AI 相关功能走本地规则兜底）、`AI_BASE_URL`、`AI_MODEL`、`AI_MODELS`、`PUBLIC_BASE_URL`、`DEVELOPMENT`（默认 `true`，Cookie 不带 Secure，HTTP/HTTPS 均可登录；平台统一 HTTPS 时可设为 `false`）。其余见 `.env.example`，不要提交真实 `.env`。
 
 ---
 

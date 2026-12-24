@@ -5,10 +5,11 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import api_router
-from app.core.config import settings
+from app.core.config import ROOT_DIR, settings
 from app.core.logging import logger, setup_logging
 from app.db.session import SessionLocal
 from datetime import date
@@ -217,3 +218,32 @@ async def observe_requests(request: Request, call_next):
 
 
 app.include_router(api_router, prefix="/api/v1")
+
+
+# ---------------------------------------------------------------------------
+# 单端口部署：后端同时托管前端构建产物（frontend/dist）。
+# 静态资源走 /assets，其余非 /api 路径回退到 index.html，交给前端 history 路由。
+# ---------------------------------------------------------------------------
+FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
+
+if (FRONTEND_DIST / "index.html").is_file():
+    if (FRONTEND_DIST / "assets").is_dir():
+        app.mount(
+            "/assets",
+            StaticFiles(directory=str(FRONTEND_DIST / "assets")),
+            name="assets",
+        )
+
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def serve_frontend(full_path: str):
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        if full_path:
+            target = (FRONTEND_DIST / full_path).resolve()
+            try:
+                target.relative_to(FRONTEND_DIST.resolve())
+            except ValueError:
+                return JSONResponse(status_code=404, content={"detail": "Not Found"})
+            if target.is_file():
+                return FileResponse(target)
+        return FileResponse(FRONTEND_DIST / "index.html")

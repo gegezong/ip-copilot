@@ -93,6 +93,8 @@ class IpAsset(Base):
     overdue_handled_by: Mapped[str] = mapped_column(String(64), default="")
     source_sheet: Mapped[str] = mapped_column(String(128), default="")
     source_row: Mapped[int] = mapped_column(Integer, default=0)
+    # 自定义列表字段：JSON 对象 {字段key: 字段值}，由系统设置或 Excel 导入新增列写入
+    custom_fields: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

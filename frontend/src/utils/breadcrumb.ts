@@ -19,7 +19,6 @@ const TOP_LEVEL_ROUTES = new Set([
   "dashboard",
   "activities",
   "assets",
-  "workflow",
   "deadlines",
   "team",
   "todos",

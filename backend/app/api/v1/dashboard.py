@@ -14,11 +14,6 @@ def overview(db: Session = Depends(get_db)) -> dict:
     return ip_service.dashboard(db)
 
 
-@router.get("/workflow/board")
-def board(db: Session = Depends(get_db)) -> dict:
-    return ip_service.workflow_board(db)
-
-
 @router.get("/activities")
 def activities(
     category: str = Query(default=""),

@@ -96,3 +96,15 @@ class LifecycleClosedIn(BaseModel):
 class LifecycleChartUpdate(BaseModel):
     groups: list[LifecycleGroupIn]
     closed: list[LifecycleClosedIn] = Field(default_factory=list)
+
+
+class AssetColumnIn(BaseModel):
+    key: str = Field(default="", max_length=64)
+    label: str = Field(min_length=1, max_length=32)
+    visible: bool = True
+    fixed: bool = False
+    builtin: bool = False
+
+
+class AssetColumnsUpdate(BaseModel):
+    columns: list[AssetColumnIn]

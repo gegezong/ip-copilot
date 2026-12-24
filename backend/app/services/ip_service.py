@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
-from sqlalchemy import Date, String, and_, case, cast, delete, func, or_, select, update
+from sqlalchemy import Date, String, and_, case, cast, delete, false, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.auth import User, UserSession
@@ -184,6 +184,29 @@ def _validate_legal_status(session: Session, status: str) -> str:
     return status
 
 
+def _parse_custom_fields(asset: IpAsset) -> dict[str, str]:
+    """解析案件自定义字段值；损坏或空值时返回空字典。"""
+    try:
+        data = json.loads(asset.custom_fields or "{}")
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(key): str(value)
+        for key, value in data.items()
+        if isinstance(key, str) and value is not None and str(value) != ""
+    }
+
+
+def _custom_expr(key: str):
+    """自定义字段的 SQL 表达式（仅允许合法 cf_ 键，避免 JSON 路径注入）。"""
+    key = str(key or "").strip()
+    if not re.fullmatch(settings_service.CUSTOM_FIELD_KEY_PATTERN, key):
+        return None
+    return cast(func.json_extract(IpAsset.custom_fields, f'$."{key}"'), String)
+
+
 def _asset_brief(asset: IpAsset, doc_count: int = 0) -> dict:
     days, label, overdue = _overdue_meta(asset)
     return {
@@ -217,6 +240,7 @@ def _asset_brief(asset: IpAsset, doc_count: int = 0) -> dict:
         "pledge_status": asset.pledge_status,
         "rd_code": asset.rd_code,
         "note": asset.note,
+        "custom_fields": _parse_custom_fields(asset),
         "document_count": doc_count,
     }
 
@@ -318,14 +342,16 @@ def _asset_order_clauses(order_by: str, order_dir: str, sort_rules: str = "") ->
                 for item in parsed[:8]:
                     if not isinstance(item, dict):
                         continue
-                    col = ASSET_ORDER_FIELDS.get(str(item.get("field", "")).strip())
+                    key = str(item.get("field", "")).strip()
+                    col = ASSET_ORDER_FIELDS.get(key) or _custom_expr(key)
                     direction = "asc" if item.get("dir") == "asc" else "desc"
                     if col is not None and all(c is not col for c, _ in rules):
                         rules.append((col, direction))
         except (ValueError, TypeError):
             rules = []
     if not rules:
-        col = ASSET_ORDER_FIELDS.get((order_by or "").strip())
+        key = (order_by or "").strip()
+        col = ASSET_ORDER_FIELDS.get(key) or _custom_expr(key)
         if col is None:
             return [IpAsset.filed_on.desc(), IpAsset.id.desc()]
         rules = [(col, "asc" if (order_dir or "").lower() == "asc" else "desc")]
@@ -362,6 +388,11 @@ VIEW_FILTER_FIELDS = {
 }
 
 
+def _view_field(key: str):
+    """按字段键取内置列或自定义字段表达式。"""
+    return VIEW_FILTER_FIELDS.get(key) or _custom_expr(key)
+
+
 def _apply_view_conditions(stmt, conditions: str):
     """应用多维表格式条件筛选（JSON），条件与分页/总数共用同一 stmt。"""
     if not conditions:
@@ -376,7 +407,7 @@ def _apply_view_conditions(stmt, conditions: str):
     for item in payload["conditions"][:20]:
         if not isinstance(item, dict):
             continue
-        col = VIEW_FILTER_FIELDS.get(str(item.get("field", "")).strip())
+        col = _view_field(str(item.get("field", "")).strip())
         op = str(item.get("op", "")).strip()
         val = str(item.get("value", "") or "").strip()
         if col is None:
@@ -460,6 +491,26 @@ def _apply_view_conditions(stmt, conditions: str):
     return stmt.where(combined)
 
 
+def _apply_search_text(stmt, search_text: str, search_fields: str):
+    """工具条「搜索」：在选中字段范围内做 OR 模糊匹配，字段限定在案件列白名单内。"""
+    text = search_text.strip()
+    if not text:
+        return stmt
+    allowed = [
+        name.strip()
+        for name in search_fields.split(",")
+        if _view_field(name.strip()) is not None
+    ]
+    if not allowed:
+        return stmt.where(false())
+    like = f"%{text}%"
+    clauses = []
+    for name in allowed:
+        col = _view_field(name)
+        clauses.append(cast(col, String).ilike(like) if isinstance(col.type, Date) else col.ilike(like))
+    return stmt.where(or_(*clauses))
+
+
 def _assets_stmt(
     search: str = "",
     stage: str = "",
@@ -473,6 +524,8 @@ def _assets_stmt(
     date_from: date | None = None,
     date_to: date | None = None,
     conditions: str = "",
+    search_text: str = "",
+    search_fields: str = "",
 ):
     """案件列表与「全选列表」共用的筛选条件，保证两者口径一致。"""
     stmt = select(IpAsset)
@@ -521,7 +574,7 @@ def _assets_stmt(
                 stmt = stmt.where(col >= date_from)
             if date_to:
                 stmt = stmt.where(col <= date_to)
-    return _apply_view_conditions(stmt, conditions)
+    return _apply_search_text(_apply_view_conditions(stmt, conditions), search_text, search_fields)
 
 
 def list_asset_ids(
@@ -538,11 +591,14 @@ def list_asset_ids(
     date_from: date | None = None,
     date_to: date | None = None,
     conditions: str = "",
+    search_text: str = "",
+    search_fields: str = "",
 ) -> dict:
     """按当前筛选条件返回全部案件 ID（不分页），供批量处理「全选列表」跨页选择。"""
     stmt = _assets_stmt(
         search, stage, ip_type, company, center, owner, agency,
         legal_status, date_field, date_from, date_to, conditions,
+        search_text=search_text, search_fields=search_fields,
     )
     ids = session.scalars(
         stmt.with_only_columns(IpAsset.id).order_by(
@@ -572,10 +628,13 @@ def list_assets(
     order_dir: str = "desc",
     conditions: str = "",
     sort_rules: str = "",
+    search_text: str = "",
+    search_fields: str = "",
 ) -> dict:
     stmt = _assets_stmt(
         search, stage, ip_type, company, center, owner, agency,
         legal_status, date_field, date_from, date_to, conditions,
+        search_text=search_text, search_fields=search_fields,
     )
     if asset_ids is not None:
         stmt = stmt.where(IpAsset.id.in_(asset_ids))
@@ -2334,122 +2393,6 @@ def dashboard(session: Session) -> dict:
         "recent_activities": activity_payload,
         "activity_total": activity_total,
         "total_assets": total_assets,
-    }
-
-
-def workflow_board(session: Session) -> dict:
-    today = date.today()
-    counts = _doc_counts(session)
-    board_stages = settings_service.active_stages(session) or list(ACTIVE_STAGES)
-    closed_names = settings_service.closed_stages(session) or [
-        "已授权",
-        "已驳回",
-        "已失效",
-    ]
-    stage_hint_map = settings_service.stage_hints(session)
-    columns = []
-    for stage in board_stages:
-        rows = session.scalars(
-            select(IpAsset)
-            .where(IpAsset.stage == stage)
-            .order_by(IpAsset.updated_at.desc())
-            .limit(4)
-        ).all()
-        total = (
-            session.scalar(
-                select(func.count()).select_from(IpAsset).where(IpAsset.stage == stage)
-            )
-            or 0
-        )
-        latest = {}
-        if rows:
-            activity_rows = session.execute(
-                select(Activity.asset_id, Activity.detail)
-                .where(Activity.asset_id.in_([row.id for row in rows]))
-                .order_by(Activity.created_at.desc())
-            ).all()
-            for asset_id, detail in activity_rows:
-                latest.setdefault(asset_id, detail)
-        columns.append(
-            {
-                "stage": stage,
-                "count": total,
-                "hint": stage_hint_map.get(stage, ""),
-                "items": [
-                    {
-                        **_asset_brief(item, counts.get(item.id, 0)),
-                        "progress": latest.get(item.id, stage_hint_map.get(stage, "")),
-                    }
-                    for item in rows
-                ],
-                "remaining": max(total - len(rows), 0),
-            }
-        )
-    return {
-        "columns": columns,
-        "summary": [
-            {
-                "stage": stage,
-                "count": session.scalar(
-                    select(func.count())
-                    .select_from(IpAsset)
-                    .where(IpAsset.stage == stage)
-                )
-                or 0,
-            }
-            for stage in closed_names
-        ],
-        "metrics": [
-            {
-                "label": "进行中的案件",
-                "value": session.scalar(
-                    select(func.count())
-                    .select_from(IpAsset)
-                    .where(IpAsset.stage.in_(board_stages))
-                )
-                or 0,
-                "hint": f"覆盖 {len(board_stages)} 个流程阶段",
-            },
-            {
-                "label": "待我处理",
-                "value": session.scalar(
-                    select(func.count())
-                    .select_from(Task)
-                    .where(Task.status.in_(("待处理", "处理中")))
-                )
-                or 0,
-                "hint": "优先推进关键事项",
-            },
-            {
-                "label": "本周已完成",
-                "value": session.scalar(
-                    select(func.count())
-                    .select_from(Task)
-                    .where(
-                        Task.status == "已完成",
-                        Task.created_at
-                        >= datetime.combine(
-                            today - timedelta(days=7), datetime.min.time()
-                        ),
-                    )
-                )
-                or 0,
-                "hint": "协作成果持续积累",
-            },
-            {
-                "label": "需关注的流程",
-                "value": session.scalar(
-                    select(func.count())
-                    .select_from(Deadline)
-                    .where(
-                        Deadline.due_on <= today + timedelta(days=7),
-                        Deadline.status != "已完成",
-                    )
-                )
-                or 0,
-                "hint": "及时处理临近期限",
-            },
-        ],
     }
 
 

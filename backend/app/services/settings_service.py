@@ -1,5 +1,6 @@
 """系统设置：字段字典、流程阶段与年费预警规则。"""
 
+import hashlib
 import json
 import re
 from copy import deepcopy
@@ -567,6 +568,233 @@ def update_lifecycle_chart(session: Session, payload: dict) -> dict:
     return get_lifecycle_chart(session)
 
 
+# ---------------------------------------------------------------------------
+# 专利案件列表字段：内置列开关/排序 + 自定义列（Excel 新增列自动登记）
+# ---------------------------------------------------------------------------
+
+ASSET_COLUMNS_KEY = "asset_columns"
+CUSTOM_FIELD_KEY_PATTERN = r"^cf_[a-z0-9_]{4,32}$"
+MAX_CUSTOM_COLUMNS = 30
+
+# 与专利案件列表单元格渲染一一对应；visible=False 的可选内置列可在设置中开启
+BUILTIN_ASSET_COLUMNS: list[dict] = [
+    {"key": "name", "label": "知识产权名称", "visible": True, "fixed": True, "builtin": True},
+    {"key": "patent_no", "label": "专利号", "visible": True, "fixed": False},
+    {"key": "ip_type", "label": "申请类型", "visible": True, "fixed": False},
+    {"key": "first_inventor", "label": "第一发明人", "visible": True, "fixed": False},
+    {"key": "inventors", "label": "发明人", "visible": True, "fixed": False},
+    {"key": "company", "label": "公司", "visible": True, "fixed": False},
+    {"key": "agency", "label": "代理公司", "visible": True, "fixed": False},
+    {"key": "stage", "label": "案件阶段", "visible": True, "fixed": False},
+    {"key": "owner", "label": "负责人", "visible": True, "fixed": False},
+    {"key": "filed_on", "label": "受理日期", "visible": True, "fixed": False},
+    {"key": "granted_on", "label": "授权日期", "visible": True, "fixed": False},
+    {"key": "legal_status", "label": "法律状态", "visible": True, "fixed": False},
+    {"key": "fee_due", "label": "缴费日期", "visible": True, "fixed": False},
+    {"key": "fee_amount", "label": "缴费金额", "visible": True, "fixed": False},
+    {"key": "fee_item", "label": "费用项目", "visible": True, "fixed": False},
+    {"key": "note", "label": "备注", "visible": True, "fixed": False},
+    # 以下为可选内置列，默认隐藏，可在系统设置中按需开启并调整顺序
+    {"key": "case_no", "label": "案件编号", "visible": False, "fixed": False},
+    {"key": "center", "label": "申请中心", "visible": False, "fixed": False},
+    {"key": "application_no", "label": "申请号", "visible": False, "fixed": False},
+    {"key": "grant_no", "label": "授权号", "visible": False, "fixed": False},
+    {"key": "applicant", "label": "申请人", "visible": False, "fixed": False},
+    {"key": "rd_code", "label": "RD编号", "visible": False, "fixed": False},
+    {"key": "pledge_status", "label": "是否质押", "visible": False, "fixed": False},
+    {"key": "due_on", "label": "下一截止日期", "visible": False, "fixed": False},
+    {"key": "fee_status", "label": "年费状态", "visible": False, "fixed": False},
+    {"key": "document_count", "label": "文件数", "visible": False, "fixed": False},
+    {"key": "rejected_time", "label": "驳回通知时间", "visible": False, "fixed": False},
+    {"key": "review", "label": "是否复审", "visible": False, "fixed": False},
+]
+for _builtin_col in BUILTIN_ASSET_COLUMNS:
+    _builtin_col["builtin"] = True
+
+
+def custom_field_key(label: str) -> str:
+    """按列名生成稳定字段键：同名 Excel 列反复导入会落到同一自定义字段。"""
+    normalized = " ".join(str(label).strip().split())
+    return "cf_" + hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:10]
+
+
+def _normalize_asset_columns(stored: object) -> dict:
+    defaults = deepcopy(BUILTIN_ASSET_COLUMNS)
+    by_key = {item["key"]: item for item in defaults}
+    result: list[dict] = []
+    seen: set[str] = set()
+    raw = stored.get("columns") if isinstance(stored, dict) else None
+    if isinstance(raw, list):
+        for item in raw[:100]:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key") or "").strip()
+            label = str(item.get("label") or "").strip()[:32]
+            if key in by_key and key not in seen:
+                col = dict(by_key[key])
+                col["label"] = label or col["label"]
+                col["builtin"] = True
+                if not col["fixed"]:
+                    col["visible"] = bool(item.get("visible", col["visible"]))
+                result.append(col)
+                seen.add(key)
+            elif (
+                key not in seen
+                and label
+                and re.fullmatch(CUSTOM_FIELD_KEY_PATTERN, key)
+            ):
+                result.append(
+                    {
+                        "key": key,
+                        "label": label,
+                        "visible": bool(item.get("visible", True)),
+                        "fixed": False,
+                        "builtin": False,
+                    }
+                )
+                seen.add(key)
+    for base in defaults:
+        if base["key"] not in seen:
+            result.append(dict(base))
+    for col in result:
+        if col.get("fixed"):
+            col["visible"] = True
+    if not any(col["visible"] for col in result):
+        result[0]["visible"] = True
+    return {"columns": result}
+
+
+def _save_asset_columns(session: Session, columns: list[dict]) -> None:
+    config = session.get(SystemConfig, ASSET_COLUMNS_KEY)
+    value = json.dumps({"columns": columns}, ensure_ascii=False)
+    if config is None:
+        session.add(SystemConfig(key=ASSET_COLUMNS_KEY, value=value))
+    else:
+        config.value = value
+
+
+def get_asset_columns(session: Session) -> dict:
+    """读取专利案件列表字段配置；缺失或损坏时回退内置默认。"""
+    ensure_defaults(session)
+    config = session.get(SystemConfig, ASSET_COLUMNS_KEY)
+    if config is None:
+        return _normalize_asset_columns(None)
+    try:
+        stored = json.loads(config.value)
+    except json.JSONDecodeError:
+        return _normalize_asset_columns(None)
+    return _normalize_asset_columns(stored)
+
+
+def update_asset_columns(session: Session, payload: object) -> dict:
+    """整体保存列表字段（内置列开关/排序/改名 + 自定义列增删改）。"""
+    if not isinstance(payload, dict) or not isinstance(payload.get("columns"), list):
+        raise SettingsError("列表字段配置格式不正确")
+    raw_columns = payload["columns"]
+    if len(raw_columns) > 80:
+        raise SettingsError("列表字段过多，最多支持 80 列")
+    defaults = {item["key"]: item for item in BUILTIN_ASSET_COLUMNS}
+    cleaned: list[dict] = []
+    seen_keys: set[str] = set()
+    seen_labels: set[str] = set()
+    custom_count = 0
+    for index, item in enumerate(raw_columns):
+        if not isinstance(item, dict):
+            raise SettingsError(f"第 {index + 1} 个字段格式不正确")
+        label = str(item.get("label") or "").strip()
+        if not label:
+            raise SettingsError(f"第 {index + 1} 个字段缺少显示名称")
+        if len(label) > 32:
+            raise SettingsError(f"字段名称「{label[:16]}…」过长，最多 32 个字")
+        if label in seen_labels:
+            raise SettingsError(f"字段名称「{label}」重复")
+        seen_labels.add(label)
+        key = str(item.get("key") or "").strip()
+        if key in defaults:
+            col = dict(defaults[key])
+            col["label"] = label
+            col["builtin"] = True
+            if not col["fixed"]:
+                col["visible"] = bool(item.get("visible", col["visible"]))
+            cleaned.append(col)
+            seen_keys.add(key)
+        elif key and re.fullmatch(CUSTOM_FIELD_KEY_PATTERN, key):
+            custom_count += 1
+            if custom_count > MAX_CUSTOM_COLUMNS:
+                raise SettingsError(f"自定义字段最多 {MAX_CUSTOM_COLUMNS} 个")
+            cleaned.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "visible": bool(item.get("visible", True)),
+                    "fixed": False,
+                    "builtin": False,
+                }
+            )
+            seen_keys.add(key)
+        elif key == "" and item.get("builtin") is not True:
+            custom_count += 1
+            if custom_count > MAX_CUSTOM_COLUMNS:
+                raise SettingsError(f"自定义字段最多 {MAX_CUSTOM_COLUMNS} 个")
+            generated = custom_field_key(label)
+            if generated in seen_keys:
+                continue
+            cleaned.append(
+                {
+                    "key": generated,
+                    "label": label,
+                    "visible": bool(item.get("visible", True)),
+                    "fixed": False,
+                    "builtin": False,
+                }
+            )
+            seen_keys.add(generated)
+        else:
+            raise SettingsError(f"字段「{label}」的标识无效")
+    for key, base in defaults.items():
+        if base["fixed"] and key not in seen_keys:
+            cleaned.insert(0, dict(base))
+            seen_keys.add(key)
+    if not any(col["visible"] for col in cleaned):
+        raise SettingsError("至少需要保留一个显示的列表字段")
+    _save_asset_columns(session, cleaned)
+    session.commit()
+    return get_asset_columns(session)
+
+
+def register_custom_columns(session: Session, labels: object) -> list[dict]:
+    """导入 Excel 时自动登记新增列名，已存在的列名保持不变。"""
+    if not isinstance(labels, (list, tuple, set)):
+        return []
+    normalized = []
+    seen: set[str] = set()
+    for raw in labels:
+        label = " ".join(str(raw or "").strip().split())[:32]
+        if label and label not in seen:
+            normalized.append(label)
+            seen.add(label)
+    if not normalized:
+        return []
+    config = get_asset_columns(session)
+    columns = list(config["columns"])
+    known_keys = {col["key"] for col in columns}
+    known_labels = {col["label"] for col in columns}
+    added: list[dict] = []
+    for label in normalized:
+        key = custom_field_key(label)
+        if key in known_keys or label in known_labels:
+            continue
+        col = {"key": key, "label": label, "visible": True, "fixed": False, "builtin": False}
+        columns.append(col)
+        known_keys.add(key)
+        known_labels.add(label)
+        added.append(col)
+    if added:
+        _save_asset_columns(session, columns)
+        session.commit()
+    return added
+
+
 def ensure_defaults(session: Session) -> None:
     """按分组补齐默认字典与默认年费规则（幂等）。
 
@@ -631,6 +859,16 @@ def ensure_defaults(session: Session) -> None:
             SystemConfig(
                 key=LIFECYCLE_CHART_KEY,
                 value=json.dumps(DEFAULT_LIFECYCLE_CHART, ensure_ascii=False),
+            )
+        )
+    columns_config = session.get(SystemConfig, ASSET_COLUMNS_KEY)
+    if columns_config is None:
+        session.add(
+            SystemConfig(
+                key=ASSET_COLUMNS_KEY,
+                value=json.dumps(
+                    {"columns": deepcopy(BUILTIN_ASSET_COLUMNS)}, ensure_ascii=False
+                ),
             )
         )
     template_count = session.scalar(select(func.count()).select_from(WorkflowTemplate)) or 0
@@ -1019,6 +1257,7 @@ def get_settings(session: Session) -> dict:
         "useful_links": get_useful_links(session),
         "todo_rules": get_todo_rules(session),
         "lifecycle_chart": get_lifecycle_chart(session),
+        "asset_columns": get_asset_columns(session),
     }
 
 

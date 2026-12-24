@@ -75,6 +75,8 @@ def list_assets(
     order_dir: str = Query("desc", pattern="^(asc|desc)$"),
     conditions: str = Query("", max_length=4000),
     sort_rules: str = Query("", max_length=2000),
+    search_text: str = Query("", max_length=200),
+    search_fields: str = Query("", max_length=400),
     db: Session = Depends(get_db),
 ) -> dict:
     return ip_service.list_assets(
@@ -96,6 +98,8 @@ def list_assets(
         order_dir=order_dir,
         conditions=conditions,
         sort_rules=sort_rules,
+        search_text=search_text,
+        search_fields=search_fields,
     )
 
 
@@ -113,6 +117,8 @@ def list_asset_ids(
     date_from: date | None = None,
     date_to: date | None = None,
     conditions: str = Query("", max_length=4000),
+    search_text: str = Query("", max_length=200),
+    search_fields: str = Query("", max_length=400),
     db: Session = Depends(get_db),
 ) -> dict:
     """按当前筛选条件返回全部案件 ID（不分页），供批量处理「全选列表」使用。
@@ -133,6 +139,8 @@ def list_asset_ids(
         date_from=date_from,
         date_to=date_to,
         conditions=conditions,
+        search_text=search_text,
+        search_fields=search_fields,
     )
 
 
@@ -176,6 +184,7 @@ async def export_assets(payload: AssetExportRequest, db: Session = Depends(get_d
         headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
             "X-AI-Report": "1" if analysis else "0",
+            "X-AI-Model": urllib.parse.quote((analysis or {}).get("model") or ""),
         },
     )
 

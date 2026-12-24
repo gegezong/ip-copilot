@@ -39,6 +39,7 @@ export interface AssetBrief {
   pledge_status: string;
   rd_code: string;
   note: string;
+  custom_fields?: Record<string, string>;
   document_count: number;
 }
 
@@ -356,18 +357,6 @@ export interface ActivityFeed {
   page: number;
   page_size: number;
   categories: { name: ActivityCategory; count: number }[];
-}
-
-export interface WorkflowPayload {
-  columns: {
-    stage: string;
-    count: number;
-    hint: string;
-    remaining: number;
-    items: (AssetBrief & { progress: string })[];
-  }[];
-  summary: { stage: string; count: number }[];
-  metrics: Metric[];
 }
 
 export type SystemRole = "admin" | "auditor" | "operator" | "viewer";

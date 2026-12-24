@@ -77,12 +77,6 @@ const router = createRouter({
           meta: { title: "状态与流程操作", trail: [{ label: "专利案件", to: "/assets" }] },
         },
         {
-          path: "workflow",
-          name: "workflow",
-          component: () => import("@/views/WorkflowView.vue"),
-          meta: { title: "流程管理" },
-        },
-        {
           path: "deadlines",
           name: "deadlines",
           component: () => import("@/views/DeadlinesView.vue"),

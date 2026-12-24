@@ -124,6 +124,12 @@
           <AppIcon name="note" :size="13" />
           {{ preview.warnings.join("；") }}
         </p>
+        <p v-if="preview.discovered_columns?.length" class="discovered-fields-line">
+          <AppIcon name="grid" :size="13" />
+          识别到 {{ preview.discovered_columns.length }} 个新增列名（{{
+            preview.discovered_columns.map((c) => c.label).slice(0, 6).join("、")
+          }}{{ preview.discovered_columns.length > 6 ? "…" : "" }}），确认导入后将自动加入「专利案件列表字段」。
+        </p>
       </section>
 
       <section class="card preview-card">
@@ -845,6 +851,18 @@ function verdictTone(row: ImportRow): string {
   align-items: center;
   gap: 6px;
   margin: 14px 0 0;
+}
+
+.discovered-fields-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-xs);
 }
 
 /* 步骤 2：数据预览 */

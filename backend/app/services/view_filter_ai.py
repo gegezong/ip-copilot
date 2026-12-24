@@ -6,7 +6,7 @@ import json
 import re
 from datetime import date
 
-from app.services import ai_service, ip_service
+from app.services import ai_service, ip_service, settings_service
 
 FILTER_MODEL = "agnes-3.0-flash"
 ALLOWED_OPS = {
@@ -31,6 +31,13 @@ ALLOWED_FIELDS = set(ip_service.VIEW_FILTER_FIELDS) | {"__wf_stage"} | {
     "year",
     "remark",
 }
+
+def _is_allowed_field(value: str) -> bool:
+    """内置白名单 + 动态登记的自定义字段键。"""
+    return value in ALLOWED_FIELDS or bool(
+        re.fullmatch(settings_service.CUSTOM_FIELD_KEY_PATTERN, value)
+    )
+
 
 # 用户口语里常用的字段简称，映射到对应字段（仅当该字段在当前页面可用时生效）
 FIELD_ALIASES: dict[str, tuple[str, ...]] = {
@@ -98,7 +105,7 @@ def _clean_fields(fields: list[dict]) -> list[dict]:
             continue
         value = str(f.get("value") or "").strip()
         label = str(f.get("label") or value).strip()
-        if value not in ALLOWED_FIELDS or not label:
+        if not _is_allowed_field(value) or not label:
             continue
         options = [str(o).strip() for o in (f.get("options") or []) if str(o).strip()]
         out.append(
@@ -158,7 +165,7 @@ def _sanitize(
         if field not in field_map:
             by_label = next((f["value"] for f in fields if f["label"] == field), "")
             field = by_label
-        if field not in field_map or field not in ALLOWED_FIELDS:
+        if field not in field_map or not _is_allowed_field(field):
             continue
         definition = field_map[field]
         op = str(item.get("op") or "").strip().lower()
@@ -325,7 +332,7 @@ async def parse_query(
     options = {
         str(k): [str(o).strip() for o in (v or []) if str(o).strip()]
         for k, v in (value_options or {}).items()
-        if str(k) in ALLOWED_FIELDS
+        if _is_allowed_field(str(k))
     }
     if not clean_fields:
         clean_fields = [

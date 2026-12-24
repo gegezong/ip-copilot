@@ -28,6 +28,10 @@ export interface ImportRow {
   reason: string;
   duplicate: boolean;
   selected: boolean;
+  /** Excel 新增列：自定义字段键 -> 单元格值 */
+  custom?: Record<string, string>;
+  /** Excel 新增列：自定义字段键 -> 原始列名 */
+  custom_labels?: Record<string, string>;
 }
 
 export interface ImportSheetStat {
@@ -47,6 +51,7 @@ export interface ImportPreview {
   sheets: ImportSheetStat[];
   rows: ImportRow[];
   warnings: string[];
+  discovered_columns?: { key: string; label: string }[];
 }
 
 export interface ImportFailure {

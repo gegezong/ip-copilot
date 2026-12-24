@@ -330,6 +330,124 @@
             </div>
           </section>
 
+          <!-- 专利案件列表字段：内置列开关排序 + 自定义列管理 -->
+          <section id="sec-columns" class="card setting-card">
+            <div class="card-head">
+              <div class="card-heading">
+                <span class="card-badge">
+                  <AppIcon name="grid" :size="17" />
+                </span>
+                <div>
+                  <h2 class="card-title">专利案件列表字段</h2>
+                  <p class="card-subtitle">
+                    自定义专利案件列表的字段数量、名称与顺序；导入 Excel 时识别到的新列名会自动登记为自定义字段。
+                  </p>
+                </div>
+              </div>
+              <span class="tag tag-beige">
+                {{ columnRows.length }} 列 · {{ customColumnCount }} 自定义
+              </span>
+            </div>
+
+            <div class="row-toolbar">
+              <button
+                class="btn btn-soft btn-small"
+                type="button"
+                @click="addColumnRow"
+              >
+                <AppIcon name="plus" :size="13" />
+                添加自定义字段
+              </button>
+              <span class="row-note">
+                「知识产权名称」为固定列；隐藏字段不会删除已有案件数据，随时可重新开启。
+              </span>
+            </div>
+
+            <ul class="opt-list column-list">
+              <li
+                v-for="(row, index) in columnRows"
+                :key="row.key || `new-${index}`"
+                class="opt-row column-row"
+                :class="{ 'is-hidden': !row.visible }"
+              >
+                <span class="opt-index">{{ index + 1 }}</span>
+                <el-input
+                  v-model="row.label"
+                  size="small"
+                  class="col-label"
+                  placeholder="字段显示名称"
+                  maxlength="32"
+                />
+                <span
+                  class="column-kind"
+                  :class="row.builtin ? 'kind-builtin' : 'kind-custom'"
+                >
+                  {{ row.builtin ? "内置" : "自定义" }}
+                </span>
+                <el-switch v-model="row.visible" size="small" :disabled="row.fixed" />
+                <div class="stage-move">
+                  <button
+                    class="icon-action"
+                    type="button"
+                    :disabled="index === 0"
+                    title="上移"
+                    @click="moveColumn(index, -1)"
+                  >
+                    <AppIcon
+                      name="chevron-down"
+                      :size="15"
+                      :stroke-width="2.6"
+                      class="flip"
+                    />
+                  </button>
+                  <button
+                    class="icon-action"
+                    type="button"
+                    :disabled="index === columnRows.length - 1"
+                    title="下移"
+                    @click="moveColumn(index, 1)"
+                  >
+                    <AppIcon name="chevron-down" :size="15" :stroke-width="2.6" />
+                  </button>
+                </div>
+                <button
+                  v-if="!row.builtin"
+                  class="icon-action danger"
+                  type="button"
+                  title="删除自定义字段"
+                  @click="removeColumnRow(index)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                </button>
+                <span v-else class="column-fixed-hint">
+                  {{ row.fixed ? "固定" : "内置" }}
+                </span>
+              </li>
+              <li v-if="!columnRows.length" class="opt-empty">
+                暂无列表字段，点击「添加自定义字段」新增。
+              </li>
+            </ul>
+
+            <div class="card-actions">
+              <button
+                class="btn btn-primary btn-small"
+                type="button"
+                :disabled="columnsSaving || !columnsDirty"
+                @click="saveColumns"
+              >
+                {{ columnsSaving ? "保存中…" : "保存列表字段" }}
+              </button>
+              <button
+                class="btn btn-ghost btn-small"
+                type="button"
+                :disabled="columnsSaving"
+                @click="resetColumns"
+              >
+                还原
+              </button>
+            </div>
+          </section>
+
           <!-- 流程阶段 -->
           <section id="sec-stage" class="card setting-card">
             <div class="card-head">
@@ -818,6 +936,7 @@ import TodoRulesPanel from "@/components/todos/TodoRulesPanel.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import type {
+  AssetColumn,
   DictGroup,
   DictOption,
   SystemSettings,
@@ -863,6 +982,7 @@ const tocGroups: TocGroup[] = [
     label: "基础数据",
     items: [
       { id: "sec-dict", title: "字段字典", icon: "list" },
+      { id: "sec-columns", title: "列表字段", icon: "grid" },
       { id: "sec-stage", title: "工作流程阶段", icon: "route" },
       { id: "sec-template", title: "流程模板", icon: "grid" },
     ],
@@ -922,6 +1042,74 @@ const dictRows = ref<EditableRow[]>([]);
 const companyRows = ref<EditableRow[]>([]);
 const centerRows = ref<EditableRow[]>([]);
 const dictSaving = ref(false);
+
+// 专利案件列表字段：内置列开关/排序/改名 + 自定义列增删
+const columnRows = ref<AssetColumn[]>([]);
+const columnSnapshot = ref("");
+const columnsSaving = ref(false);
+const customColumnCount = computed(
+  () => columnRows.value.filter((row) => !row.builtin).length,
+);
+const columnsDirty = computed(
+  () => JSON.stringify(columnRows.value) !== columnSnapshot.value,
+);
+function setColumnRows(columns: AssetColumn[]) {
+  columnRows.value = columns.map((col) => ({ ...col }));
+  columnSnapshot.value = JSON.stringify(columnRows.value);
+}
+function addColumnRow() {
+  columnRows.value.push({
+    key: "",
+    label: "",
+    visible: true,
+    fixed: false,
+    builtin: false,
+  });
+}
+function removeColumnRow(index: number) {
+  columnRows.value.splice(index, 1);
+}
+function moveColumn(index: number, step: number) {
+  const target = index + step;
+  if (target < 0 || target >= columnRows.value.length) return;
+  const [row] = columnRows.value.splice(index, 1);
+  columnRows.value.splice(target, 0, row);
+}
+async function saveColumns() {
+  if (!columnRows.value.length) {
+    ElMessage.warning("至少需要保留一个列表字段");
+    return;
+  }
+  const labels = columnRows.value.map((row) => row.label.trim());
+  if (labels.some((label) => !label)) {
+    ElMessage.warning("请填写每个字段的显示名称");
+    return;
+  }
+  if (new Set(labels).size !== labels.length) {
+    ElMessage.warning("字段名称不能重复");
+    return;
+  }
+  columnsSaving.value = true;
+  try {
+    const result = await api.updateAssetColumns({
+      columns: columnRows.value.map((row) => ({
+        ...row,
+        label: row.label.trim(),
+      })),
+    });
+    setColumnRows(result.columns);
+    settings.value = { ...(settings.value as SystemSettings), asset_columns: result };
+    await settingsStore.load(true);
+    ElMessage.success("列表字段已保存，专利案件列表已同步");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "保存列表字段失败");
+  } finally {
+    columnsSaving.value = false;
+  }
+}
+function resetColumns() {
+  setColumnRows(settings.value?.asset_columns?.columns ?? []);
+}
 
 const stageRows = ref<EditableRow[]>([]);
 const stageSaving = ref(false);
@@ -1383,6 +1571,7 @@ async function load() {
     const data = await api.settings();
     settings.value = data;
     resetDict();
+    resetColumns();
     stageRows.value = snapshot("stage");
     const rule = data.annual_fee;
     feeForm.enabled = rule.enabled;
@@ -1754,6 +1943,46 @@ onBeforeUnmount(() => {
 
 .stage-hint {
   flex: 1 1 320px;
+}
+
+/* 列表字段行：名称为主，类型标识与显示开关紧凑排布 */
+.column-row .col-label {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 280px;
+}
+
+.column-row.is-hidden .col-label :deep(input) {
+  color: var(--muted-strong);
+}
+
+.column-kind {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.column-kind.kind-builtin {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.column-kind.kind-custom {
+  background: var(--beige);
+  color: var(--beige-ink);
+}
+
+.column-fixed-hint {
+  flex: 0 0 34px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+.icon-action.danger:hover:not(:disabled) {
+  color: #b4544a;
 }
 
 .stage-move {

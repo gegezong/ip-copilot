@@ -122,6 +122,18 @@ export interface LifecycleChartConfig {
   closed: LifecycleClosed[];
 }
 
+export interface AssetColumn {
+  key: string;
+  label: string;
+  visible: boolean;
+  fixed: boolean;
+  builtin?: boolean;
+}
+
+export interface AssetColumnsConfig {
+  columns: AssetColumn[];
+}
+
 export interface SystemSettings {
   dicts: Record<DictGroup, DictOption[]>;
   annual_fee: AnnualFeeRule;
@@ -131,4 +143,5 @@ export interface SystemSettings {
   useful_links: UsefulLinkGroup[];
   todo_rules?: import("@/types/todo").TodoRulesConfig;
   lifecycle_chart?: LifecycleChartConfig;
+  asset_columns?: AssetColumnsConfig;
 }

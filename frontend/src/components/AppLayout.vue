@@ -593,7 +593,6 @@ watch(sidebarHidden, (value) => {
 const navItems = computed(() => [
   { path: "/dashboard", label: "概览", icon: "overview" },
   { path: "/assets", label: "专利案件", icon: "cases" },
-  { path: "/workflow", label: "流程管理", icon: "workflow" },
   {
     path: "/deadlines",
     label: "期限管理",

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.schemas.system import (
     AnnualFeeRule,
+    AssetColumnsUpdate,
     DictGroupUpdate,
     DICT_GROUPS,
     OverdueCleanupRule,
@@ -57,6 +58,21 @@ def update_lifecycle_chart(
 ) -> dict:
     try:
         return settings_service.update_lifecycle_chart(db, payload.model_dump())
+    except SettingsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/settings/asset-columns")
+def read_asset_columns(db: Session = Depends(get_db)) -> dict:
+    return settings_service.get_asset_columns(db)
+
+
+@router.put("/settings/asset-columns")
+def update_asset_columns(
+    payload: AssetColumnsUpdate, db: Session = Depends(get_db)
+) -> dict:
+    try:
+        return settings_service.update_asset_columns(db, payload.model_dump())
     except SettingsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
