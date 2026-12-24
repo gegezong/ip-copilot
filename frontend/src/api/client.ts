@@ -467,6 +467,8 @@ export const api = {
       category_counts?: { workflow: number; fee: number };
       items: import("@/types/ip").DeadlineItem[];
     }>(`/deadlines${query({ scope, category })}`),
+  deadline: (id: number) =>
+    request<import("@/types/ip").DeadlineItem>(`/deadlines/${id}`),
   createDeadline: (payload: DeadlineCreateInput) =>
     request<import("@/types/ip").DeadlineItem>("/deadlines", {
       method: "POST",

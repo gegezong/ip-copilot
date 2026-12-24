@@ -302,7 +302,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "close_on_archive",
             "name": "案件归档时关闭全部待办",
-            "enabled": True,
+            "enabled": False,
             "event": "stage_changed",
             "conditions": {"to_stage": list(CLOSED_STAGES)},
             "action": {"type": "close_all"},
@@ -329,7 +329,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "response_on_pending",
             "name": "进入待答复派发审查意见答复任务",
-            "enabled": True,
+            "enabled": False,
             "event": "stage_changed",
             "conditions": {"to_stage": ["待答复"]},
             "action": {
@@ -344,17 +344,17 @@ DEFAULT_TODO_RULES: dict = {
         },
         {
             "key": "deadline_warning",
-            "name": "期限进入预警窗口时生成提醒待办",
+            "name": "设置期限后生成一条提醒待办",
             "enabled": True,
             "event": "deadline_changed",
             "conditions": {},
             "action": {
                 "type": "create_task",
-                "title": "期限办理提醒",
+                "title": "期限提醒",
                 "source_type": "deadline",
                 "assignee": "asset_owner",
                 "due": {"mode": "source_due"},
-                "priority": "高",
+                "priority": "普通",
                 "kind": "期限提醒",
             },
             "dedupe": "deadline:{source_id}:{rule_key}",

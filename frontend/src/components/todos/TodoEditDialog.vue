@@ -5,12 +5,27 @@
     width="520px"
     @update:model-value="$emit('close')"
   >
+    <div v-if="isDeadlineReminder" class="sync-banner">
+      <AppIcon name="info" :size="14" />
+      <span>
+        这条待办是期限提醒，标题、类型、优先级与截止日期随期限自动同步；如需修改请到
+        <router-link :to="{ path: '/deadlines', query: { view: 'list', scope: 'all', category: deadlineCategory } }" @click="$emit('close')">
+          期限管理
+        </router-link>
+        编辑对应期限。这里可以调整跟进人、备注、标签与到期闹钟。
+      </span>
+    </div>
     <el-form label-position="top">
       <el-form-item label="关联案件">
         <div class="asset-text">{{ assetText }}</div>
       </el-form-item>
       <el-form-item label="事项标题" required>
-        <el-input v-model="form.title" placeholder="请输入待办事项标题" maxlength="128" />
+        <el-input
+          v-model="form.title"
+          placeholder="请输入待办事项标题"
+          maxlength="128"
+          :disabled="isDeadlineReminder"
+        />
       </el-form-item>
       <div class="form-row">
         <el-form-item label="内部跟进人">
@@ -22,7 +37,7 @@
       </div>
       <div class="form-row">
         <el-form-item label="优先级">
-          <el-select v-model="form.priority" style="width: 140px">
+          <el-select v-model="form.priority" style="width: 140px" :disabled="isDeadlineReminder">
             <el-option label="高" value="高" />
             <el-option label="普通" value="普通" />
             <el-option label="低" value="低" />
@@ -34,6 +49,7 @@
             type="date"
             value-format="YYYY-MM-DD"
             placeholder="选择日期"
+            :disabled="isDeadlineReminder"
           />
         </el-form-item>
       </div>
@@ -91,6 +107,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import AppIcon from "@/components/AppIcon.vue";
 import type { TodoDetail, TodoPatch, TodoPriority, TodoTag } from "@/types/todo";
 
 const props = defineProps<{
@@ -136,6 +154,9 @@ const alarmHint = computed(() => {
   return "到点在群里推送一条「到期提醒」，只推一次";
 });
 
+const isDeadlineReminder = computed(() => Boolean(props.detail?.is_deadline_reminder));
+const deadlineCategory = computed(() => props.detail?.deadline_category || props.detail?.deadline?.category || "workflow");
+
 const assetText = computed(() => {
   const asset = props.detail;
   if (!asset?.asset_id) return "未关联案件";
@@ -162,17 +183,22 @@ watch(
 
 function submit() {
   const title = form.title.trim();
-  if (!title) return;
+  if (!title) {
+    ElMessage.warning("请填写事项标题");
+    return;
+  }
   const payload: TodoPatch = {
-    title,
     assignee: form.assignee.trim(),
     external_owner: form.external_owner.trim(),
-    priority: form.priority,
-    due_on: form.due_on ?? null,
     tags: [...form.tags],
     note: form.note.trim(),
     reminder_enabled: alarmMode.value === "on" ? true : alarmMode.value === "off" ? false : null,
   };
+  if (!isDeadlineReminder.value) {
+    payload.title = title;
+    payload.priority = form.priority;
+    payload.due_on = form.due_on ?? null;
+  }
   if (alarmMode.value === "on") {
     payload.reminder_days_before = form.reminder_days_before;
     payload.reminder_time = form.reminder_time || "09:00";
@@ -211,6 +237,21 @@ function submit() {
 .alarm-hint.warn {
   color: var(--red-ink);
 }
+.sync-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.sync-banner :deep(svg) { flex: none; margin-top: 2px; }
+.sync-banner a { color: var(--primary); font-weight: 600; text-decoration: none; }
+.sync-banner a:hover { text-decoration: underline; }
 .asset-text {
   width: 100%;
   padding: 6px 12px;

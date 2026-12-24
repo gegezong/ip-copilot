@@ -7,7 +7,12 @@
   >
     <el-form label-position="top">
       <el-form-item label="事项标题" required>
-        <el-input v-model="form.title" placeholder="请输入待办事项标题" maxlength="128" />
+        <el-input
+          v-model="form.title"
+          placeholder="请输入待办事项标题，例如：补交客户签字文件"
+          maxlength="128"
+          @keyup.enter="submit"
+        />
       </el-form-item>
       <el-form-item label="关联案件（可选）">
         <el-select
@@ -28,7 +33,7 @@
       </el-form-item>
       <div class="form-row">
         <el-form-item label="内部跟进人">
-          <el-input v-model="form.assignee" placeholder="选填，姓名" maxlength="64" />
+          <el-input v-model="form.assignee" placeholder="选填，留空默认跟随案件负责人" maxlength="64" />
         </el-form-item>
         <el-form-item label="外部对接人">
           <el-input v-model="form.external_owner" placeholder="选填，姓名" maxlength="64" />
@@ -98,6 +103,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
 import { api } from "@/api/client";
 import type { TodoCreateInput, TodoTag } from "@/types/todo";
 
@@ -124,7 +130,7 @@ const form = reactive<TodoCreateInput>({
   reminder_days_before: 0,
   reminder_time: "09:00",
 });
-const assets = ref<{ id: number; name: string; case_no: string }[]>([]);
+const assets = ref<{ id: number; name: string; case_no: string; owner: string }[]>([]);
 
 type AlarmMode = "default" | "on" | "off";
 const alarmMode = ref<AlarmMode>("default");
@@ -157,6 +163,16 @@ watch(
   },
 );
 
+// 选择案件后若未填写跟进人，默认带出案件负责人（与后端兜底保持一致）
+watch(
+  () => form.asset_id,
+  (id) => {
+    if (!id || (form.assignee ?? "").trim()) return;
+    const asset = assets.value.find((item) => item.id === id);
+    if (asset?.owner) form.assignee = asset.owner;
+  },
+);
+
 async function loadAssets() {
   if (assets.value.length) return;
   try {
@@ -165,6 +181,7 @@ async function loadAssets() {
       id: item.id,
       name: item.name,
       case_no: item.case_no,
+      owner: item.owner || "",
     }));
   } catch {
     assets.value = [];
@@ -172,8 +189,11 @@ async function loadAssets() {
 }
 
 function submit() {
-  if (!form.title.trim()) return;
-  const payload: TodoCreateInput = { ...form };
+  if (!form.title.trim()) {
+    ElMessage.warning("请填写事项标题");
+    return;
+  }
+  const payload: TodoCreateInput = { ...form, title: form.title.trim() };
   if (alarmMode.value === "on") {
     payload.reminder_enabled = true;
     payload.reminder_days_before = form.reminder_days_before ?? 0;

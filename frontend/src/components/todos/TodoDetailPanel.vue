@@ -25,6 +25,60 @@
         </div>
       </div>
 
+      <div v-if="detail.deadline" class="block">
+        <div class="block-head">
+          <h3 class="block-title">关联期限</h3>
+          <span class="dl-cat" :class="detail.deadline.category">
+            {{ detail.deadline.category === "fee" ? "缴费期限" : "案件流程" }}
+          </span>
+        </div>
+        <div class="dl-card" :class="{ done: detail.deadline.status === '已完成' }">
+          <div class="dl-top">
+            <strong class="dl-title">{{ detail.deadline.title }}</strong>
+            <span class="dl-status" :class="{ done: detail.deadline.status === '已完成', late: detail.deadline.overdue }">
+              {{ detail.deadline.status === "已完成" ? "已完成" : detail.deadline.due_label }}
+            </span>
+          </div>
+          <div class="dl-meta">
+            <span>{{ detail.deadline.kind }}</span>
+            <span>截止 {{ detail.deadline.due_on }}</span>
+            <span v-if="detail.deadline.category === 'fee' && detail.deadline.amount">
+              预计 ¥{{ formatMoney(detail.deadline.amount) }}
+            </span>
+          </div>
+          <p v-if="detail.deadline.note" class="dl-note">{{ detail.deadline.note }}</p>
+        </div>
+        <p v-if="reminderClosedHint" class="dl-closed-hint">
+          这条提醒已关闭，但对应期限仍待处理；可在「期限管理」中重新打开或修改期限以同步提醒。
+        </p>
+        <div class="dl-actions">
+          <button
+            v-if="detail.deadline.status !== '已完成' && !readonly"
+            type="button"
+            class="btn primary btn-sm"
+            @click="$emit('handle-deadline', detail.deadline.id)"
+          >
+            办理期限
+          </button>
+          <router-link
+            class="btn btn-sm"
+            :to="{ path: '/deadlines', query: { view: 'list', scope: 'all', category: detail.deadline.category, focus: detail.deadline.id } }"
+          >
+            在期限管理中查看
+          </router-link>
+          <router-link
+            v-if="detail.deadline.category === 'fee'"
+            class="btn btn-sm"
+            :to="{ path: '/fees', query: { keyword: detail.deadline.title, year: detail.deadline.due_on.slice(0, 4) } }"
+          >
+            查看费用
+          </router-link>
+        </div>
+        <p class="dl-hint">
+          提醒与期限同步：办理期限（办结 / 延期 / 指派跟进）后，这条提醒会自动更新或关闭。
+        </p>
+      </div>
+
       <div class="block">
         <h3 class="block-title">事项信息</h3>
         <div class="info-list">
@@ -98,7 +152,7 @@
 import { computed, ref, watch } from "vue";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusTag from "@/components/StatusTag.vue";
-import { formatDate, formatDateTime } from "@/utils/format";
+import { formatDate, formatDateTime, formatMoney } from "@/utils/format";
 import type { TodoDecision, TodoDetail } from "@/types/todo";
 
 const props = defineProps<{
@@ -108,11 +162,20 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: "decide", payload: TodoDecision): void;
+  (e: "handle-deadline", deadlineId: number): void;
 }>();
 
 const note = ref("");
 const draftChecked = ref<boolean[]>([]);
 const canDecide = computed(() => props.detail?.can_decide ?? false);
+const reminderClosedHint = computed(() => {
+  const d = props.detail;
+  if (!d?.deadline) return false;
+  return (
+    d.deadline.status !== "已完成" &&
+    ["已完成", "已取消"].includes(d.status)
+  );
+});
 const reminderText = computed(() => {
   const d = props.detail;
   if (!d) return "";
@@ -231,6 +294,95 @@ function decide(decision: TodoDecision["decision"]) {
 }
 .fact span { color: var(--muted-strong); font-size: var(--fs-2xs); }
 .fact strong { color: var(--ink); font-size: var(--fs-xs); }
+.block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.block-head .block-title { margin: 0; }
+.dl-cat {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.6;
+}
+.dl-cat.fee { background: #fff0dc; color: #c45d08; }
+.dl-cat.workflow { background: var(--green); color: var(--primary); }
+.dl-card {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.dl-card.done { opacity: 0.78; }
+.dl-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dl-title {
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.dl-card.done .dl-title { text-decoration: line-through; color: var(--muted-strong); }
+.dl-status {
+  flex: none;
+  color: var(--beige-ink);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dl-status.late { color: var(--red-ink); }
+.dl-status.done { color: var(--muted-strong); }
+.dl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+}
+.dl-note {
+  margin: 7px 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  line-height: 1.55;
+}
+.dl-closed-hint {
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--beige);
+  color: var(--beige-ink-strong);
+  font-size: var(--fs-2xs);
+  line-height: 1.55;
+}
+.dl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.dl-actions .btn-sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-decoration: none;
+}
+.dl-hint {
+  margin: 8px 0 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  line-height: 1.55;
+}
 .info-list { display: flex; flex-direction: column; gap: 8px; }
 .info-list > div { display: flex; justify-content: space-between; gap: 10px; font-size: var(--fs-xs); }
 .info-list span { color: var(--muted-strong); }

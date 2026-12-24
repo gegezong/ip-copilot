@@ -783,7 +783,9 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
         }
         for item in activities
     ]
-    next_task = next((task for task in tasks if task.status != "已完成"), None)
+    next_task = next(
+        (task for task in tasks if task.status not in ("已完成", "已取消")), None
+    )
     # 没有未完成任务时，优先指向最紧急的未完成期限，而不是给一个与当前工作无关的阶段提示
     pending_deadline = next((d for d in deadlines if d.status != "已完成"), None)
     if next_task:
@@ -2456,12 +2458,10 @@ def deadline_page(session: Session, scope: str = "all", category: str | None = N
         base = _scoped(select(Deadline))
     done_flag = case((Deadline.status == "已完成", 1), else_=0)
     if scope == "done":
-        rows = session.scalars(
-            base.order_by(Deadline.due_on.desc()).limit(60)
-        ).all()
+        rows = session.scalars(base.order_by(Deadline.due_on.desc())).all()
     else:
         rows = session.scalars(
-            base.order_by(done_flag.asc(), Deadline.due_on.asc()).limit(60)
+            base.order_by(done_flag.asc(), Deadline.due_on.asc(), Deadline.id.asc())
         ).all()
 
     pending = (
@@ -3010,6 +3010,14 @@ def _mark_asset_rescheduled(asset: IpAsset) -> None:
     asset.overdue_handled_by = ""
 
 
+def get_deadline(session: Session, deadline_id: int) -> dict | None:
+    """按 ID 取单条期限（待办办理、深链定位使用，不受列表筛选/类别限制）。"""
+    deadline = session.get(Deadline, deadline_id)
+    if deadline is None:
+        return None
+    return _deadline_item(deadline, session.get(IpAsset, deadline.asset_id))
+
+
 def create_deadline(
     session: Session, payload: DeadlineCreate, *, sync_fee: bool = True
 ) -> dict | None:
@@ -3045,18 +3053,8 @@ def create_deadline(
         from app.services import fee_service
 
         fee_service.create_fee_from_deadline(session, deadline, asset)
-    todo_service.sync_case_todos(
-        session,
-        asset.id,
-        "deadline_changed",
-        operator="",
-        context={
-            "deadline_id": deadline.id,
-            "deadline": deadline,
-            "due": deadline.due_on,
-            "verified": deadline.verified,
-        },
-    )
+    # 期限提醒走简单模式：每条期限对应一条提醒待办（受「期限提醒」开关控制）
+    todo_service.sync_deadline_warning(session, deadline, asset=asset)
     session.commit()
     return _deadline_item(deadline, asset)
 
@@ -3156,7 +3154,8 @@ def delete_deadline(
     old_due = deadline.due_on
     info = f"{deadline.kind}：{deadline.title}（{old_due.isoformat()}）"
     old_asset_due = asset.due_on if asset else None
-    todo_service.close_deadline_todos(session, deadline.id, operator=operator)
+    # 期限删除：连带删除它自己的提醒待办，不在已完成清单里留下无主提醒
+    todo_service.delete_deadline_todos(session, deadline.id)
     if sync_fee and deadline.kind in FEE_DEADLINE_KINDS:
         from app.services import fee_service
 

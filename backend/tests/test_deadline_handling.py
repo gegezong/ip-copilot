@@ -31,9 +31,9 @@ def test_detail_shows_urgent_deadline_and_next_action(client: TestClient) -> Non
     """今天到期的期限应在详情里带紧急度，且「下一办理事项」指向它而非阶段提示。"""
     asset = _create_asset(client, "详情引导测试案")
     d = _create_deadline(client, asset["id"], title="2026 年度年费缴纳", due_on=date.today())
-    # 模拟真实场景：自动提醒待办已被勾掉，但期限本身还没办结
+    # 模拟真实场景：提醒待办被取消（期限本身仍未办结）
     for todo in _deadline_todos(client, asset["id"]):
-        assert client.patch(f"/api/v1/todos/{todo['id']}", json={"status": "已完成"}).status_code == 200
+        assert client.patch(f"/api/v1/todos/{todo['id']}", json={"status": "已取消"}).status_code == 200
     detail = client.get(f"/api/v1/assets/{asset['id']}").json()
 
     item = next(x for x in detail["deadlines"] if x["id"] == d["id"])

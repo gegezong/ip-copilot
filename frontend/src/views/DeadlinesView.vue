@@ -1,9 +1,35 @@
 <template>
   <div class="page page-fit">
     <section class="page-head">
-      <div>
-        <h1 class="page-title">期限管理</h1>
-        <p class="page-subtitle">案件流程与缴费期限分开管理，重要日期提前掌握。</p>
+      <div class="head-top">
+        <div>
+          <h1 class="page-title">期限管理</h1>
+          <p class="page-subtitle">
+            所有期限由用户手动登记；保存后自动在「待办复核」同步一条提醒，办结期限时提醒同步关闭。
+          </p>
+        </div>
+        <div class="view-switch" role="tablist" aria-label="视图切换">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="view === 'calendar'"
+            :class="{ active: view === 'calendar' }"
+            @click="switchView('calendar')"
+          >
+            <AppIcon name="calendar" :size="14" />
+            <span>日历</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="view === 'list'"
+            :class="{ active: view === 'list' }"
+            @click="switchView('list')"
+          >
+            <AppIcon name="list" :size="14" />
+            <span>清单</span>
+          </button>
+        </div>
       </div>
       <div class="category-bar" role="tablist" aria-label="期限业务类别">
         <button
@@ -31,7 +57,7 @@
         <div class="card-head">
           <div>
             <h2 class="card-title">{{ monthTitle }}</h2>
-            <p class="card-subtitle">今天：{{ todayLabel }}，彩色标签为待办事项。</p>
+            <p class="card-subtitle">今天：{{ todayLabel }}，绿色标签为流程期限、橙色为缴费期限，灰色划线为已完成。</p>
           </div>
           <div class="calendar-actions">
             <button class="btn btn-ghost btn-small" type="button" @click="shiftMonth(-1)">
@@ -114,7 +140,7 @@
         <div class="card-head">
           <div>
             <h2 class="card-title">{{ categoryLabel }}安排</h2>
-            <p class="card-subtitle">按截止日期排序 · 显示最近 6 条</p>
+            <p class="card-subtitle">{{ recentSubtitle }}</p>
           </div>
           <span class="tag tag-beige">{{ allItems.length }} 项</span>
         </div>
@@ -124,7 +150,8 @@
             v-for="item in visibleItems"
             :key="item.id"
             class="deadline-row"
-            :class="{ 'is-done': item.status === '已完成' }"
+            :class="{ 'is-done': item.status === '已完成', 'is-new': highlightId === item.id }"
+            :data-deadline-id="item.id"
             role="link"
             tabindex="0"
             @click="openAsset(item)"
@@ -163,6 +190,7 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item v-if="item.status !== '已完成'" command="handle">办理期限</el-dropdown-item>
+                    <el-dropdown-item v-if="item.category === 'fee'" command="fee">查看费用</el-dropdown-item>
                     <el-dropdown-item command="edit">编辑</el-dropdown-item>
                     <el-dropdown-item command="delete" class="danger-item">删除</el-dropdown-item>
                   </el-dropdown-menu>
@@ -170,7 +198,18 @@
               </el-dropdown>
             </div>
           </div>
-          <div v-if="!visibleItems.length" class="empty">当前筛选下没有期限</div>
+          <div v-if="!visibleItems.length" class="empty">
+            <span>当前筛选下没有{{ categoryLabel }}</span>
+            <button
+              v-if="session.can('deadline_manage')"
+              class="btn btn-ghost btn-small empty-add"
+              type="button"
+              @click="openCreateDialog"
+            >
+              <AppIcon name="plus" :size="12" />
+              {{ addButtonLabel }}
+            </button>
+          </div>
         </div>
 
         <router-link
@@ -186,45 +225,82 @@
 
     <!-- 完整清单视图 -->
     <section v-else class="card list-card">
-      <div class="card-head">
+      <div class="card-head list-head">
         <div>
-          <h2 class="card-title">{{ categoryLabel }}清单 · {{ scopeLabel }}</h2>
-          <p class="card-subtitle">当前分类共 {{ allItems.length }} 条 · 点击任意条目查看案件详情</p>
+          <h2 class="card-title">{{ categoryLabel }}清单</h2>
+          <p class="card-subtitle">
+            共 {{ listItems.length }} 条{{ listKeyword.trim() ? `（筛选自 ${allItems.length} 条）` : "" }} · 点击条目查看案件，使用右侧操作办理、编辑或删除
+          </p>
         </div>
-        <router-link class="btn btn-ghost btn-small" :to="{ path: '/deadlines', query: { scope, category } }">
-          <AppIcon name="back" :size="14" />
-          返回日历
-        </router-link>
+        <button
+          v-if="session.can('deadline_manage')"
+          class="btn btn-primary btn-small"
+          type="button"
+          @click="openCreateDialog"
+        >
+          <AppIcon name="plus" :size="13" />
+          {{ addButtonLabel }}
+        </button>
       </div>
 
-      <div class="scope-row">
-        <button
-          v-for="item in scopes"
-          :key="item.value"
-          class="chip"
-          :class="{ 'is-active': scope === item.value }"
-          type="button"
+      <div class="list-tools">
+        <div class="scope-chips">
+          <button
+            v-for="item in scopes"
+            :key="item.value"
+            class="chip"
+            :class="{ 'is-active': scope === item.value }"
+            type="button"
             @click="changeScope(item.value, true)"
           >
             {{ item.label }}
           </button>
-          <button
-            v-if="session.can('deadline_manage')"
-            class="btn btn-primary btn-small add-deadline"
-            type="button"
-            @click="openCreateDialog"
-          >
-            <AppIcon name="plus" :size="13" />
-            {{ addButtonLabel }}
-          </button>
         </div>
+        <div class="list-filter">
+          <div class="search-box">
+            <AppIcon name="search" :size="14" />
+            <input
+              v-model="listKeyword"
+              type="search"
+              :placeholder="`搜索${categoryLabel}标题 / 案件 / 负责人`"
+            />
+            <button
+              v-if="listKeyword"
+              class="search-clear"
+              type="button"
+              title="清除搜索"
+              @click="listKeyword = ''"
+            >
+              <AppIcon name="close" :size="11" />
+            </button>
+          </div>
+          <el-dropdown trigger="click" @command="onListSort">
+            <button class="sort-btn" type="button" title="切换排序">
+              <AppIcon name="sort" :size="14" />
+              <span>{{ listSortLabel }}</span>
+              <AppIcon name="chevron-down" :size="11" />
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="due_asc">到期日近 → 远</el-dropdown-item>
+                <el-dropdown-item command="due_desc">到期日远 → 近</el-dropdown-item>
+                <el-dropdown-item v-if="category === 'fee'" command="amount_desc">金额高 → 低</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </div>
 
-        <div class="list-table" :class="{ 'admin-cols': session.can('deadline_manage') }">
+      <div
+        class="list-table"
+        :class="{ 'admin-cols': session.can('deadline_manage'), 'fee-cols': category === 'fee' }"
+      >
         <div class="list-table-head">
           <span>到期日</span>
           <span>期限事项</span>
           <span>关联案件</span>
           <span>负责人</span>
+          <span v-if="category === 'fee'">预计金额</span>
           <span>状态</span>
           <span>剩余</span>
           <span v-if="session.can('deadline_manage')">操作</span>
@@ -233,7 +309,12 @@
           v-for="item in pagedListItems"
           :key="item.id"
           class="list-table-row"
-          :class="{ 'is-done': item.status === '已完成' }"
+          :class="{
+            'is-done': item.status === '已完成',
+            'is-new': highlightId === item.id,
+            'is-overdue': item.overdue && item.status !== '已完成',
+          }"
+          :data-deadline-id="item.id"
           role="link"
           tabindex="0"
           @click="openAsset(item)"
@@ -245,17 +326,31 @@
           >
             {{ item.due_on.slice(5) }}
           </span>
-          <span class="cell-title">{{ item.title }}</span>
-          <span class="cell-sub">{{ item.asset_name }}</span>
+          <span class="cell-title-wrap">
+            <span class="kind-chip">{{ item.kind }}</span>
+            <span class="cell-title" :title="item.title">{{ item.title }}</span>
+          </span>
+          <span class="cell-sub" :title="item.asset_name">{{ item.asset_name }}</span>
           <span class="cell-sub">{{ item.owner || "待分配" }}</span>
+          <span v-if="category === 'fee'" class="cell-amount">
+            {{ item.amount ? `¥${formatMoney(item.amount)}` : "—" }}
+          </span>
           <span class="status-chip" :class="statusTone(item)">{{ statusText(item) }}</span>
           <span
             class="cell-due"
             :class="{ urgent: (item.days_left ?? 99) <= 7 && item.status !== '已完成' }"
           >
-            {{ item.due_label }}
+            {{ item.status === "已完成" ? "—" : item.due_label }}
           </span>
           <span v-if="session.can('deadline_manage')" class="cell-ops" @click.stop>
+            <button
+              v-if="item.status !== '已完成'"
+              class="row-act"
+              type="button"
+              @click="handleRowCommand('handle', item)"
+            >
+              办理
+            </button>
             <el-dropdown
               trigger="click"
               placement="bottom-end"
@@ -272,6 +367,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item v-if="item.status !== '已完成'" command="handle">办理期限</el-dropdown-item>
+                  <el-dropdown-item v-if="item.category === 'fee'" command="fee">查看费用</el-dropdown-item>
                   <el-dropdown-item command="edit">编辑</el-dropdown-item>
                   <el-dropdown-item command="delete" class="danger-item">删除</el-dropdown-item>
                 </el-dropdown-menu>
@@ -279,14 +375,24 @@
             </el-dropdown>
           </span>
         </div>
-        <div v-if="!pagedListItems.length" class="empty">当前筛选下没有期限</div>
+        <div v-if="!pagedListItems.length" class="empty list-empty">
+          <span>{{ listKeyword.trim() ? "没有匹配搜索条件的期限" : "当前筛选下没有期限" }}</span>
+          <button
+            v-if="listKeyword.trim()"
+            class="btn btn-ghost btn-small"
+            type="button"
+            @click="listKeyword = ''"
+          >
+            清除搜索
+          </button>
+        </div>
       </div>
-      <div v-if="allItems.length" class="list-pager">
-        <span>显示 {{ pagedListItems.length }} / {{ allItems.length }} 条</span>
+      <div v-if="listItems.length" class="list-pager">
+        <span>第 {{ listPage }} / {{ listTotalPages }} 页 · 共 {{ listItems.length }} 条</span>
         <TablePager
           :page="listPage"
           :page-size="listPageSize"
-          :total="allItems.length"
+          :total="listItems.length"
           @page-change="onListPageChange"
           @size-change="onListPageSizeChange"
         />
@@ -362,7 +468,17 @@
         </div>
         <div v-if="form.category === 'fee'" class="form-field">
           <label>预计金额（元） <span class="req">*</span></label>
-          <el-input-number v-model="form.amount" :min="0" :step="100" style="width: 100%" />
+          <div class="amount-field">
+            <span class="amount-prefix">¥</span>
+            <el-input-number
+              v-model="form.amount"
+              :min="0"
+              :step="100"
+              :precision="2"
+              :controls="false"
+              class="amount-number"
+            />
+          </div>
         </div>
         <div class="form-field">
           <label>状态</label>
@@ -380,6 +496,12 @@
             maxlength="256"
             placeholder="来源、核实情况或其他说明（可选）"
           />
+        </div>
+        <div class="form-field span-2">
+          <div class="form-effect-hint" :class="form.category">
+            <AppIcon name="info" :size="14" />
+            <span>{{ formEffectHint }}</span>
+          </div>
         </div>
       </div>
       <template #footer>
@@ -406,7 +528,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
@@ -415,7 +537,7 @@ import DeadlineHandleDialog from "@/components/DeadlineHandleDialog.vue";
 import { api } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
 import type { AssetBrief, DeadlineItem } from "@/types/ip";
-import { dayNumber, weekday } from "@/utils/format";
+import { dayNumber, formatMoney, weekday } from "@/utils/format";
 
 const route = useRoute();
 const router = useRouter();
@@ -436,6 +558,15 @@ const queryScope = typeof route.query.scope === "string" ? route.query.scope : "
 const scope = ref(validScopes.includes(queryScope) ? queryScope : "all");
 const view = ref(route.query.view === "list" ? "list" : "calendar");
 const selectedDay = ref("");
+const highlightId = ref<number | null>(null);
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+function flashHighlight(id: number) {
+  highlightId.value = id;
+  if (highlightTimer) clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => {
+    if (highlightId.value === id) highlightId.value = null;
+  }, 4500);
+}
 const scopeLabel = computed(
   () => scopes.find((item) => item.value === scope.value)?.label ?? "全部期限",
 );
@@ -486,6 +617,12 @@ function buildQuery(forceListView = false): Record<string, string> {
   if (forceListView || view.value === "list") query.view = "list";
   return query;
 }
+function switchView(next: "calendar" | "list") {
+  if (view.value === next) return;
+  view.value = next;
+  void router.replace({ path: "/deadlines", query: buildQuery() });
+}
+
 function changeCategory(next: DeadlineCategory) {
   if (category.value === next) return;
   category.value = next;
@@ -512,6 +649,16 @@ const assetOptions = ref<AssetBrief[]>([]);
 const formKinds = computed(() =>
   form.category === "fee" ? FEE_KINDS : WORKFLOW_KINDS,
 );
+const formEffectHint = computed(() => {
+  if (form.category === "fee") {
+    return form.status === "已完成"
+      ? "保存为已完成：不会生成提醒待办，费用管理会记录为已缴费。"
+      : "保存后会同步生成一条「缴费提醒」待办，并在「费用管理」登记对应待缴费用；办结期限时两处同步完成。";
+  }
+  return form.status === "已完成"
+    ? "保存为已完成：不会生成提醒待办。"
+    : "保存后会同步生成一条「流程提醒」待办；勾选完成提醒会同步办结该期限。";
+});
 const form = reactive({
   asset_id: null as number | null,
   title: "",
@@ -578,14 +725,52 @@ const calendarCells = computed(() => {
 
 // 后端已按业务类别过滤，前端不再二次按 kind 过滤
 const allItems = computed(() => data.value?.items ?? []);
+const listKeyword = ref("");
+const listSort = ref<"due_asc" | "due_desc" | "amount_desc">("due_asc");
+const listSortLabel = computed(() => {
+  if (listSort.value === "due_desc") return "到期日远 → 近";
+  if (listSort.value === "amount_desc") return "金额高 → 低";
+  return "到期日近 → 远";
+});
+function onListSort(command: string) {
+  if (command === "due_desc" || command === "amount_desc" || command === "due_asc") {
+    listSort.value = command;
+  }
+}
+const listItems = computed(() => {
+  const keyword = listKeyword.value.trim().toLowerCase();
+  const rows = keyword
+    ? allItems.value.filter((item) =>
+        [item.title, item.asset_name, item.case_no, item.owner, item.kind, item.note ?? ""]
+          .join(" ")
+          .toLowerCase()
+          .includes(keyword),
+      )
+    : [...allItems.value];
+  const doneRank = (item: DeadlineItem) => (item.status === "已完成" ? 1 : 0);
+  rows.sort((a, b) => {
+    const doneDiff = doneRank(a) - doneRank(b);
+    if (doneDiff !== 0) return doneDiff;
+    if (listSort.value === "amount_desc") {
+      const diff = (b.amount ?? 0) - (a.amount ?? 0);
+      if (diff !== 0) return diff;
+    }
+    const dueDiff =
+      listSort.value === "due_desc"
+        ? b.due_on.localeCompare(a.due_on)
+        : a.due_on.localeCompare(b.due_on);
+    return dueDiff !== 0 ? dueDiff : a.id - b.id;
+  });
+  return rows;
+});
 const listPageSizeOptions = [10, 20, 50, 100];
 const savedListPageSize = Number(localStorage.getItem("ipc_deadlines_page_size"));
 const listPageSize = ref(listPageSizeOptions.includes(savedListPageSize) ? savedListPageSize : 10);
 const listPage = ref(1);
-const listTotalPages = computed(() => Math.max(1, Math.ceil(allItems.value.length / listPageSize.value)));
+const listTotalPages = computed(() => Math.max(1, Math.ceil(listItems.value.length / listPageSize.value)));
 const pagedListItems = computed(() => {
   const start = (listPage.value - 1) * listPageSize.value;
-  return allItems.value.slice(start, start + listPageSize.value);
+  return listItems.value.slice(start, start + listPageSize.value);
 });
 function onListPageChange(next: number) {
   listPage.value = Math.min(listTotalPages.value, Math.max(1, next));
@@ -598,9 +783,14 @@ function onListPageSizeChange(size: number) {
 watch(listTotalPages, (value) => {
   if (listPage.value > value) listPage.value = value;
 });
-watch([scope, category], () => {
+watch([scope, category, listKeyword, listSort], () => {
   listPage.value = 1;
 });
+const recentSubtitle = computed(() =>
+  selectedDay.value
+    ? `已筛选 ${selectedDay.value} · 最多显示 6 条`
+    : `按截止日期排序 · 显示最近 6 条${allItems.value.length > 6 ? `（共 ${allItems.value.length} 条）` : ""}`,
+);
 const visibleItems = computed(() => {
   const items = allItems.value;
   const filtered = selectedDay.value
@@ -636,7 +826,16 @@ function handleRowCommand(command: string, item: DeadlineItem) {
     void openEditDialog(item);
   } else if (command === "delete") {
     void removeItem(item);
+  } else if (command === "fee") {
+    void openFee(item);
   }
+}
+
+function openFee(item: DeadlineItem) {
+  void router.push({
+    path: "/fees",
+    query: { keyword: item.title, year: item.due_on.slice(0, 4) },
+  });
 }
 
 function shorten(title: string): string {
@@ -651,17 +850,22 @@ function openAsset(item: DeadlineItem) {
   void router.push(`/assets/${item.asset_id}`);
 }
 
-function openCreateDialog() {
+function resetForm() {
   editingId.value = null;
   editingAssetLabel.value = "";
   form.asset_id = null;
   form.title = "";
   form.category = category.value;
   form.kind = category.value === "fee" ? "年费缴纳" : "内部节点";
-  form.due_on = view.value === "calendar" ? selectedDay.value : "";
+  form.due_on = "";
   form.status = "待处理";
   form.amount = 0;
   form.note = "";
+}
+
+function openCreateDialog() {
+  resetForm();
+  form.due_on = view.value === "calendar" ? selectedDay.value : "";
   if (!assetOptions.value.length) {
     void searchAssets("");
   }
@@ -681,6 +885,10 @@ function openEditDialog(item: DeadlineItem) {
   form.status = item.status;
   form.amount = item.amount ?? 0;
   form.note = item.note ?? "";
+  // 编辑历史数据时若类别与当前标签不一致，自动校正可选类型
+  if (!formKinds.value.includes(form.kind)) {
+    form.kind = form.category === "fee" ? "年费缴纳" : "内部节点";
+  }
   dialogVisible.value = true;
 }
 
@@ -719,8 +927,9 @@ async function submitCreate() {
   }
   creating.value = true;
   try {
+    let saved: DeadlineItem;
     if (editingId.value) {
-      const updated = await api.updateDeadline(editingId.value, {
+      saved = await api.updateDeadline(editingId.value, {
         title: form.title.trim(),
         kind: form.kind,
         category: form.category,
@@ -729,9 +938,9 @@ async function submitCreate() {
         amount: form.category === "fee" ? form.amount : 0,
         note: form.note.trim(),
       });
-      ElMessage.success(`期限已更新：${updated.title}（${updated.due_label}）`);
+      ElMessage.success(`期限已更新：${saved.title}（${saved.due_label}）`);
     } else {
-      const created = await api.createDeadline({
+      saved = await api.createDeadline({
         asset_id: form.asset_id as number,
         title: form.title.trim(),
         kind: form.kind,
@@ -741,10 +950,10 @@ async function submitCreate() {
         amount: form.category === "fee" ? form.amount : 0,
         note: form.note.trim(),
       });
-      ElMessage.success(`期限已添加：${created.title}（${created.due_label}）`);
+      ElMessage.success(`期限已添加：${saved.title}（${saved.due_label}）`);
     }
     dialogVisible.value = false;
-    await load();
+    await focusDeadline(saved);
   } catch (exc) {
     ElMessage.error(exc instanceof Error ? exc.message : editingId.value ? "保存失败" : "添加失败");
   } finally {
@@ -752,10 +961,49 @@ async function submitCreate() {
   }
 }
 
+/** 新建/编辑后：切到对应分类与范围、定位到该期限所在日期/分页并短暂高亮 */
+async function focusDeadline(item: DeadlineItem) {
+  let reload = false;
+  const itemCategory = item.category ?? categoryFromKind(item.kind);
+  if (itemCategory !== category.value) {
+    category.value = itemCategory;
+    reload = true;
+  }
+  if (scope.value !== "all") {
+    scope.value = "all";
+    reload = true;
+  }
+  if (reload) {
+    void router.replace({ path: "/deadlines", query: buildQuery() });
+  }
+  // 无论是否切换分类/范围，都重新拉取列表，保证新期限已在数据中可定位
+  await load();
+  const dueDay = item.due_on.slice(0, 10);
+  if (view.value === "calendar") {
+    viewDate.value = new Date(`${dueDay}T00:00:00`);
+    selectedDay.value = dueDay;
+  } else {
+    listKeyword.value = "";
+    listSort.value = "due_asc";
+    await nextTick();
+    const index = listItems.value.findIndex((row) => row.id === item.id);
+    if (index >= 0) listPage.value = Math.floor(index / listPageSize.value) + 1;
+  }
+  flashHighlight(item.id);
+  await nextTick();
+  document
+    .querySelector(`[data-deadline-id="${item.id}"]`)
+    ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
 async function removeItem(item: DeadlineItem) {
+  const extra =
+    item.category === "fee"
+      ? "对应的提醒待办与费用记录会一并移除"
+      : "对应的提醒待办会一并移除";
   try {
     await ElMessageBox.confirm(
-      `确认删除期限「${item.title}」？删除后对应的期限提醒待办会一并关闭，且无法恢复。`,
+      `确认删除期限「${item.title}」？删除后${extra}，且无法恢复。`,
       "删除期限",
       {
         confirmButtonText: "删除",
@@ -843,6 +1091,7 @@ function selectDay(cell: { inMonth: boolean; date: string; items: DeadlineItem[]
 
 function shiftMonth(step: number) {
   viewDate.value = new Date(viewDate.value.getFullYear(), viewDate.value.getMonth() + step, 1);
+  selectedDay.value = "";
 }
 
 function resetMonth() {
@@ -858,20 +1107,47 @@ async function prefillFromQuery() {
   try {
     const asset = await api.asset(assetId);
     assetOptions.value = [asset as unknown as AssetBrief];
-    editingId.value = null;
-    editingAssetLabel.value = "";
+    resetForm();
     form.asset_id = assetId;
-    form.category = category.value;
-    form.kind = category.value === "fee" ? "年费缴纳" : "内部节点";
     dialogVisible.value = true;
   } catch {
     // 案件不存在或无权限时忽略，正常进入页面
   }
 }
 
-onMounted(() => {
-  void load();
+/** 从待办详情「在期限管理中查看」进入：定位并高亮指定期限 */
+async function applyFocusQuery() {
+  const raw = route.query.focus;
+  const id = Number(typeof raw === "string" ? raw : "");
+  if (!Number.isInteger(id) || id <= 0) return;
+  const item = allItems.value.find((row) => row.id === id);
+  if (!item) return;
+  const dueDay = item.due_on.slice(0, 10);
+  if (view.value === "calendar") {
+    viewDate.value = new Date(`${dueDay}T00:00:00`);
+    selectedDay.value = dueDay;
+  } else {
+    listKeyword.value = "";
+    listSort.value = "due_asc";
+    await nextTick();
+    const index = listItems.value.findIndex((row) => row.id === id);
+    if (index >= 0) listPage.value = Math.floor(index / listPageSize.value) + 1;
+  }
+  flashHighlight(id);
+  await nextTick();
+  document
+    .querySelector(`[data-deadline-id="${id}"]`)
+    ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+onMounted(async () => {
+  await load();
+  await applyFocusQuery();
   void prefillFromQuery();
+});
+
+onBeforeUnmount(() => {
+  if (highlightTimer) clearTimeout(highlightTimer);
 });
 </script>
 
@@ -889,6 +1165,65 @@ onMounted(() => {
   scroll-snap-align: start;
   scroll-margin-top: 86px; /* 顶栏 64 + 内容区上内边距 22 */
   gap: 14px;
+}
+
+.page-head .head-top {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-head .page-subtitle {
+  max-width: 720px;
+}
+
+/* 日历 / 清单视图切换 */
+.view-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-strong);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.view-switch button:hover {
+  color: var(--primary);
+}
+
+.view-switch button.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 4px rgba(29, 33, 30, 0.1);
+}
+
+.view-switch button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 /* 两类业务切换：案件流程 / 缴费期限 */
@@ -1455,10 +1790,116 @@ onMounted(() => {
   background: transparent;
 }
 
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 240px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted-strong);
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.search-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+}
+
+.search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.sort-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.list-head {
+  align-items: center;
+}
+
 .list-table-head,
 .list-table-row {
   display: grid;
-  grid-template-columns: 78px minmax(180px, 1.7fr) minmax(140px, 1.2fr) 90px 80px 84px;
+  grid-template-columns: 72px minmax(150px, 1.6fr) minmax(120px, 1.1fr) 78px 70px 78px;
   align-items: center;
   gap: 12px;
   padding: 0 10px;
@@ -1466,7 +1907,17 @@ onMounted(() => {
 
 .list-table.admin-cols .list-table-head,
 .list-table.admin-cols .list-table-row {
-  grid-template-columns: 72px minmax(150px, 1.7fr) minmax(120px, 1.2fr) 80px 72px 80px 46px;
+  grid-template-columns: 72px minmax(150px, 1.6fr) minmax(120px, 1.1fr) 78px 70px 78px 78px;
+}
+
+.list-table.fee-cols .list-table-head,
+.list-table.fee-cols .list-table-row {
+  grid-template-columns: 72px minmax(140px, 1.5fr) minmax(110px, 1.05fr) 70px 96px 66px 76px;
+}
+
+.list-table.fee-cols.admin-cols .list-table-head,
+.list-table.fee-cols.admin-cols .list-table-row {
+  grid-template-columns: 72px minmax(140px, 1.5fr) minmax(110px, 1.05fr) 70px 96px 66px 76px 78px;
 }
 
 .list-table-head {
@@ -1512,14 +1963,84 @@ onMounted(() => {
 
 .cell-ops {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 2px;
+}
+
+.row-act {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: inherit;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.row-act:hover {
+  background: var(--primary);
+  color: #fff;
+}
+
+.row-act:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* 新建 / 编辑后的定位高亮 */
+@keyframes deadlineFlash {
+  0%,
+  100% {
+    background-color: transparent;
+  }
+  35% {
+    background-color: var(--beige);
+  }
+}
+
+.deadline-row.is-new,
+.list-table-row.is-new {
+  border-radius: 8px;
+  animation: deadlineFlash 1.4s ease 2;
+}
+
+.cell-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kind-chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .cell-title {
+  min-width: 0;
   overflow: hidden;
   color: var(--ink);
   font-weight: 600;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-amount {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1546,12 +2067,23 @@ onMounted(() => {
   }
 
   .list-table-row,
-  .list-table.admin-cols .list-table-row {
-    grid-template-columns: 66px minmax(0, 1fr) auto;
+  .list-table.admin-cols .list-table-row,
+  .list-table.fee-cols .list-table-row,
+  .list-table.fee-cols.admin-cols .list-table-row {
+    grid-template-columns: 64px minmax(0, 1fr) auto;
     row-gap: 4px;
     min-height: 56px;
     flex-basis: auto;
     padding: 8px 10px;
+  }
+
+  .list-filter {
+    width: 100%;
+  }
+
+  .search-box {
+    flex: 1;
+    width: auto;
   }
 
   .list-table-row .cell-sub:nth-of-type(3) {
@@ -1579,10 +2111,19 @@ onMounted(() => {
 }
 
 .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   padding: 26px 0;
   color: var(--muted-strong);
   font-size: var(--fs-xs);
   text-align: center;
+}
+
+.empty-add {
+  height: 30px;
 }
 
 /* 添加期限表单 */
@@ -1622,6 +2163,58 @@ onMounted(() => {
   background: var(--surface-soft);
   color: var(--ink-2);
   font-size: var(--fs-sm);
+}
+
+.form-effect-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+
+.form-effect-hint :deep(svg) {
+  flex: none;
+  margin-top: 2px;
+}
+
+.form-effect-hint.fee {
+  background: #fff7ec;
+  color: #9a5b1c;
+}
+
+.amount-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.amount-prefix {
+  position: absolute;
+  left: 11px;
+  z-index: 1;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.amount-field :deep(.amount-number) {
+  width: 100%;
+}
+
+.amount-field :deep(.amount-number .el-input__wrapper) {
+  padding-left: 24px;
+  padding-right: 10px;
+}
+
+.amount-field :deep(.amount-number .el-input__inner) {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
 }
 
 .dialog-footer {

@@ -90,10 +90,11 @@ def test_delete_deadline_closes_todo_and_recomputes_asset_due(client: TestClient
     assert resp.json()["deleted"] == first["id"]
     # 案件截止日回落到剩余未完成期限中最早的一条
     assert client.get(f"/api/v1/assets/{asset['id']}").json()["due_on"] == second["due_on"]
+    # 删除期限：它自己的提醒待办一并删除（不再留在已完成清单里），其余期限提醒不受影响
     todos = _deadline_todos(client, asset["id"])
     first_todos = [t for t in todos if t["source_id"] == first["id"]]
     second_todos = [t for t in todos if t["source_id"] == second["id"]]
-    assert first_todos and all(t["status"] in ("已完成", "已取消") for t in first_todos)
+    assert first_todos == []
     assert second_todos and all(t["status"] == "待处理" for t in second_todos)
 
     resp = client.delete(f"/api/v1/deadlines/{second['id']}")
@@ -196,7 +197,7 @@ def test_deadline_overdue_assign_followup_reassigns_owner_and_todo(client: TestC
     todo = _deadline_todos(client, asset["id"])[0]
     assert todo["assignee"] == "李四"
     assert todo["status"] == "待处理"
-    assert todo["title"] == "跟进逾期期限：年费缴纳"
+    assert todo["title"] == "缴费提醒：年费缴纳"
 
     # 指派后仍可继续走已处理完成闭环
     done = client.post(url, json={"action": "已处理", "note": "李四已办结"})

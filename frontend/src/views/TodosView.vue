@@ -4,7 +4,7 @@
       <div>
         <h1 class="page-title">待办复核</h1>
         <p class="page-subtitle">
-          案件驱动的待办与复核中心：复核任务需在右侧选择「通过复核 / 退回修改」推进流程；普通事项勾选完成只关闭该事项，不改变案件阶段。
+          待办由用户手动创建。期限提醒与期限同步：点「办理期限」可办结 / 延期 / 指派跟进，勾选完成提醒会同步办结对应期限；复核任务请在右侧完成「通过复核 / 退回修改」。
         </p>
       </div>
       <div class="head-stats">
@@ -76,6 +76,7 @@
           :readonly="!session.can('todo_manage')"
           :submitting="store.submitting"
           @decide="onDecideSubmit"
+          @handle-deadline="openHandleDeadline"
         />
       </div>
     </div>
@@ -189,17 +190,29 @@ function toggleBatch() {
   store.clearSelected();
 }
 
-/** 该待办是否由业务规则自动生成、且背后有真正需要办理的业务对象。 */
+/** 该待办背后是否有需要办理的业务对象（期限提醒 / 案件逾期提醒）。 */
 function businessOf(item: TodoItem): "deadline" | "overdue" | null {
-  if (item.rule_key === "deadline_warning" && item.source_id) return "deadline";
+  if ((item.is_deadline_reminder || item.rule_key === "deadline_warning") && item.source_id)
+    return "deadline";
   if (item.rule_key === "asset_overdue" && item.asset_id) return "overdue";
   return null;
 }
 
-const BUSINESS_HINT: Record<string, string> = {
-  deadline: "这条待办由「期限」自动生成，关闭提醒并不会办结期限本身",
-  overdue: "这条待办由「案件逾期」自动生成，关闭提醒并不会处理案件逾期",
-};
+/** 打开期限办理弹窗：直接按 source_id 取单条期限，避免拉全量列表再查找。 */
+async function openHandleDeadline(deadlineId: number) {
+  try {
+    const target = await api.deadline(deadlineId);
+    deadlineTarget.value = target;
+    deadlineOpen.value = true;
+  } catch (exc) {
+    const message = exc instanceof Error ? exc.message : "期限信息加载失败";
+    if (message.includes("不存在")) {
+      ElMessage.warning("对应期限已不存在，这条提醒可以删除");
+    } else {
+      ElMessage.error(message);
+    }
+  }
+}
 
 /** 打开对应业务办理弹窗，让用户在待办页内走完闭环。 */
 async function openHandle(id: number) {
@@ -207,18 +220,7 @@ async function openHandle(id: number) {
   if (!item) return;
   const kind = businessOf(item);
   if (kind === "deadline" && item.source_id) {
-    try {
-      const page = await api.deadlines("all");
-      const target = page.items.find((d) => d.id === item.source_id);
-      if (!target) {
-        ElMessage.warning("对应期限已不存在，这条提醒可以删除");
-        return;
-      }
-      deadlineTarget.value = target;
-      deadlineOpen.value = true;
-    } catch (exc) {
-      ElMessage.error(exc instanceof Error ? exc.message : "期限信息加载失败");
-    }
+    await openHandleDeadline(item.source_id);
     return;
   }
   if (kind === "overdue" && item.asset_id) {
@@ -240,26 +242,43 @@ async function onBusinessHandled() {
 /** 规则待办勾选/删除时，给用户一条「改为办理业务」的明确出路。 */
 async function confirmRuleAction(item: TodoItem, mode: "complete" | "delete", extra = "") {
   const kind = businessOf(item);
-  const hint = kind ? BUSINESS_HINT[kind] : "";
   const isDelete = mode === "delete";
-  const message = isDelete
-    ? (kind
-        ? `确定删除待办「${item.title}」吗？${hint}；删除后每日扫描仍会按规则重新生成。`
-        : `确定删除待办「${item.title}」吗？删除后不可恢复${extra}；已产生的动态记录会保留。`)
-    : (kind
-        ? `${hint}；勾选只关闭这条提醒，业务本身仍待处理，之后也可能重新生成提醒。`
-        : "仅将这条待办标记为已完成，不会推进案件所处阶段；如需推进流程，请到案件详情或流程页做状态流转。");
+  const isDeadline = kind === "deadline";
+  let message: string;
+  let confirmText: string;
+  let cancelText = "取消";
+  if (isDelete) {
+    if (isDeadline) {
+      message = `确定删除提醒待办「${item.title}」吗？删除提醒不会删除期限本身，期限仍保留在「期限管理」中；之后修改该期限时会重新生成提醒。`;
+      confirmText = "删除提醒";
+      cancelText = "改为办理";
+    } else if (kind === "overdue") {
+      message = `确定删除待办「${item.title}」吗？删除提醒并不会处理案件逾期；之后仍可重新生成提醒。`;
+      confirmText = "仍要删除";
+      cancelText = "改为处理";
+    } else {
+      message = `确定删除待办「${item.title}」吗？删除后不可恢复${extra}；已产生的动态记录会保留。`;
+      confirmText = "删除";
+    }
+  } else if (isDeadline) {
+    message = `完成「${item.title}」会同步办结对应期限${item.deadline_category === "fee" ? "，并更新费用管理中的缴费状态" : ""}。如需延期或指派跟进，请改用「办理期限」。`;
+    confirmText = "完成并办结";
+    cancelText = "办理期限";
+  } else if (kind === "overdue") {
+    message = "这条待办由「案件逾期」提醒生成，勾选只关闭这条提醒，并不会处理案件逾期；建议点击「处理逾期」完成延期、已处理或指派跟进。";
+    confirmText = "只关提醒";
+    cancelText = "处理逾期";
+  } else {
+    message = "仅将这条待办标记为已完成，不会推进案件所处阶段；如需推进流程，请到案件详情或流程页做状态流转。";
+    confirmText = "标记完成";
+  }
   try {
-    const action = await ElMessageBox.confirm(
-      message,
-      isDelete ? "删除待办" : "标记为已完成？",
-      {
-        confirmButtonText: isDelete ? (kind ? "仍要删除" : "删除") : (kind ? "只关提醒" : "标记完成"),
-        cancelButtonText: kind ? "改为办理" : "取消",
-        distinguishCancelAndClose: true,
-        type: "warning",
-      },
-    );
+    const action = await ElMessageBox.confirm(message, isDelete ? "删除待办" : "标记为已完成？", {
+      confirmButtonText: confirmText,
+      cancelButtonText: cancelText,
+      distinguishCancelAndClose: true,
+      type: "warning",
+    });
     return action === "confirm";
   } catch (action) {
     // 取消按钮 = 改为办理；右上角关闭 = 放弃
@@ -281,14 +300,66 @@ async function onToggle(id: number, status: string) {
   }
   const done = ["已完成", "已取消"].includes(status);
   if (done) {
+    if (item.is_deadline_reminder) {
+      const detail = await todoApi.detail(id).catch(() => null);
+      if (detail?.deadline?.status === "已完成") {
+        try {
+          await ElMessageBox.confirm(
+            "对应期限已经办结，提醒不能单独恢复。如需重新办理，请到「期限管理」把该期限改回「待处理」，提醒会随期限重新打开。",
+            "期限已办结",
+            {
+              confirmButtonText: "去期限管理",
+              cancelButtonText: "知道了",
+              type: "info",
+            },
+          );
+          router.push({
+            path: "/deadlines",
+            query: {
+              view: "list",
+              scope: "all",
+              category: detail.deadline.category,
+            },
+          });
+        } catch {
+          /* 留在当前页 */
+        }
+        return;
+      }
+      store.patch(id, { status: "待处理" }, "提醒已恢复为待处理");
+      return;
+    }
     store.patch(id, { status: "待处理" }, "已恢复为待处理");
     return;
   }
   if (!(await confirmRuleAction(item, "complete"))) return;
-  store.patch(id, { status: "已完成" }, "已标记完成（案件阶段未变）");
+  store.patch(
+    id,
+    { status: "已完成" },
+    item.is_deadline_reminder ? "提醒已完成，对应期限已同步办结" : "已标记完成（案件阶段未变）",
+  );
 }
 
 function onBatch(op: string) {
+  const selected = store.items.filter((item) => store.selectedIds.includes(item.id));
+  if (op === "complete" || op === "cancel") {
+    const review = selected.filter(
+      (item) => item.source_type === "review" && item.status === "待复核",
+    );
+    if (review.length) {
+      ElMessage.warning("选中的事项包含复核任务，请在右侧完成「通过复核 / 退回修改」");
+      return;
+    }
+    const reminders = selected.filter(
+      (item) => item.is_deadline_reminder || item.rule_key === "deadline_warning",
+    );
+    if (reminders.length) {
+      ElMessage.warning(
+        `选中的事项包含 ${reminders.length} 条期限提醒，请在卡片上点击「办理期限」完成对应期限`,
+      );
+      return;
+    }
+  }
   store.batch(store.selectedIds, op as Parameters<typeof store.batch>[1]);
 }
 

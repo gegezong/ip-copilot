@@ -24,7 +24,7 @@
       <label
         v-else-if="!reviewOnly"
         class="check"
-        :title="isDone ? '恢复待处理' : '标记完成（仅关闭事项，不改案件阶段）'"
+        :title="checkTitle"
         @click.stop
       >
         <input
@@ -66,9 +66,9 @@
             >
           </span>
           <span v-if="item.priority === '高'" class="priority">高优先级</span>
-          <span class="due" :class="{ late: overdue }">
+          <span class="due" :class="{ late: overdue && !isDone }">
             <AppIcon name="clock" :size="12" />
-            {{ item.due_label }}
+            {{ isDone ? item.status : item.due_label }}
           </span>
           <span v-for="tag in item.tags" :key="tag" class="tag">{{ tag }}</span>
         </div>
@@ -105,7 +105,7 @@
         <AppIcon name="arrow-right" :size="12" />
       </button>
       <button
-        v-else-if="item.asset_id"
+        v-else-if="item.asset_id && !isDone"
         type="button"
         class="act act-green"
         @click="$emit('open-asset')"
@@ -169,14 +169,33 @@ const reviewOnly = computed(
 // 由业务规则自动生成、且关联具体业务对象的待办：直接给「办理」入口，
 // 让用户在待办页内完成真正闭环，而不是只关掉提醒后又被扫描重建
 const business = computed<"deadline" | "overdue" | null>(() => {
-  if (props.item.rule_key === "deadline_warning" && props.item.source_id)
+  if (isDone.value) return null;
+  if (
+    (props.item.is_deadline_reminder || props.item.rule_key === "deadline_warning") &&
+    props.item.source_id
+  )
     return "deadline";
   if (props.item.rule_key === "asset_overdue" && props.item.asset_id)
     return "overdue";
   return null;
 });
+const checkTitle = computed(() => {
+  if (isDone.value) {
+    return props.item.is_deadline_reminder
+      ? "对应期限已办结，不能恢复为未完成"
+      : "恢复待处理";
+  }
+  if (props.item.is_deadline_reminder) return "标记完成并同步办结对应期限";
+  if (props.item.source_type === "review" && props.item.status === "待复核") {
+    return "复核任务请在右侧完成复核决策";
+  }
+  return "标记完成（仅关闭事项，不改案件阶段）";
+});
 const overdue = computed(
-  () => props.item.days_left !== null && props.item.days_left < 0,
+  () =>
+    !isDone.value &&
+    props.item.days_left !== null &&
+    props.item.days_left < 0,
 );
 const hasActions = computed(
   () =>

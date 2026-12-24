@@ -599,7 +599,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart } from "echarts/charts";
@@ -631,6 +631,7 @@ import {
 echarts.use([BarChart, LineChart, PieChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 const router = useRouter();
+const route = useRoute();
 const session = useSessionStore();
 const canManage = computed(() => session.can("deadline_manage"));
 
@@ -1726,7 +1727,15 @@ function exportRows() {
 }
 
 onMounted(async () => {
-  await loadAll(false);
+  // 支持从期限管理「查看费用」带入项目关键词与年份
+  if (typeof route.query.keyword === "string" && route.query.keyword.trim()) {
+    keyword.value = route.query.keyword.trim();
+  }
+  const yearParam = Number(typeof route.query.year === "string" ? route.query.year : "");
+  const hasYearQuery = Number.isInteger(yearParam) && yearParam >= 2000 && yearParam <= 2100;
+  if (hasYearQuery) selectedYear.value = yearParam;
+  // 带年份进入时保留目标年份；否则沿用默认年份逻辑
+  await loadAll(hasYearQuery);
   await nextTick();
   renderCharts();
   window.addEventListener("resize", resizeCharts);

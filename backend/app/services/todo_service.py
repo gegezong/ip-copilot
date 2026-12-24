@@ -24,11 +24,14 @@ PRIORITY_ORDER = {"高": 0, "普通": 1, "低": 2}
 
 SOURCE_LABELS = {
     "review": "复核",
-    "deadline": "期限",
+    "deadline": "期限提醒",
     "material": "材料",
     "manual": "手动",
     "system": "系统",
 }
+
+# 缴费期限的类别（与 ip_service.FEE_DEADLINE_KINDS 保持一致，避免循环依赖）
+FEE_DEADLINE_KINDS = frozenset({"年费缴纳", "官费缴纳"})
 
 # 规则键（用于推导更精确的展示标签）
 OVERDUE_RULE_KEY = "asset_overdue"
@@ -246,24 +249,34 @@ def _create_general_todo(session: Session, asset: IpAsset, rule: dict, admins: l
         # 幂等命中：不改动已存在待办，避免定时扫描反复刷新时间戳
         return False
     action = rule.get("action") or {}
-    title = str(action.get("title") or rule.get("name") or "待处理")
-    assignee = _resolve_person(action.get("assignee", "asset_owner"), asset, admins)
+    if deadline is not None:
+        # 期限提醒走简单规则：标题直接带上期限名称与业务类型，优先级普通
+        title = _deadline_reminder_title(deadline)
+        assignee = _resolve_person(action.get("assignee", "asset_owner"), asset, admins)
+        priority = "普通"
+        kind = _deadline_reminder_kind(deadline)
+    else:
+        title = str(action.get("title") or rule.get("name") or "待处理")
+        assignee = _resolve_person(action.get("assignee", "asset_owner"), asset, admins)
+        priority = str(action.get("priority") or "普通")
+        kind = str(action.get("kind") or source_type)
     if due is None:
         due = _resolve_due(action.get("due") or {}, asset, source=deadline, transition_due=transition_due)
     task = Task(
         asset_id=asset.id,
-        title=title,
+        title=title[:128],
         assignee=assignee,
         created_by=operator or "system",
         status="待处理",
-        priority=str(action.get("priority") or "普通"),
+        priority=priority,
         due_on=due,
-        kind=str(action.get("kind") or source_type),
+        kind=kind,
         source_type=source_type,
         source_id=source_id,
         rule_key=str(rule.get("key") or ""),
         dedupe_key=dedupe_key,
         tags="[]",
+        note=_deadline_reminder_note(deadline) if deadline is not None else "",
         created_at=utcnow(),
         updated_at=utcnow(),
     )
@@ -594,6 +607,31 @@ def ensure_overdue_asset_todos(session: Session, *, operator: str = "system") ->
 DEADLINE_RULE_KEY = "deadline_warning"
 
 
+def _deadline_reminder_title(deadline: Deadline) -> str:
+    prefix = "缴费提醒" if deadline.kind in FEE_DEADLINE_KINDS else "流程提醒"
+    return f"{prefix}：{deadline.title}"[:128]
+
+
+def _deadline_reminder_kind(deadline: Deadline) -> str:
+    return "缴费提醒" if deadline.kind in FEE_DEADLINE_KINDS else "流程提醒"
+
+
+def _deadline_reminder_note(deadline: Deadline) -> str:
+    category = "缴费期限" if deadline.kind in FEE_DEADLINE_KINDS else "案件流程"
+    return f"{category} · {deadline.kind} · 截止 {deadline.due_on.isoformat()}"[:256]
+
+
+def _deadline_reminder_enabled(session: Session) -> bool:
+    """是否开启「设置期限后生成一条提醒待办」（待办规则面板的唯一开关）。"""
+    cfg = _load_rules(session)
+    if not cfg.get("enabled", True):
+        return False
+    for rule in cfg.get("rules") or []:
+        if isinstance(rule, dict) and rule.get("key") == DEADLINE_RULE_KEY:
+            return bool(rule.get("enabled", False))
+    return False
+
+
 def _deadline_tasks(session: Session, deadline_id: int) -> list[Task]:
     """某条期限对应的提醒待办（自动生成或指派跟进时生成，均挂在 deadline 上）。"""
     return list(
@@ -608,7 +646,7 @@ def _deadline_tasks(session: Session, deadline_id: int) -> list[Task]:
 
 
 def close_deadline_todos(session: Session, deadline_id: int, *, operator: str = "") -> int:
-    """期限已完成或被删除：关闭挂在它上面的未完成提醒待办。"""
+    """期限已完成：关闭挂在它上面的未完成提醒待办。"""
     closed = 0
     now = utcnow()
     for task in _deadline_tasks(session, deadline_id):
@@ -621,46 +659,86 @@ def close_deadline_todos(session: Session, deadline_id: int, *, operator: str = 
     return closed
 
 
+def delete_deadline_todos(session: Session, deadline_id: int) -> int:
+    """期限被删除：连带删除它的提醒待办，不在已完成列表里留下无主提醒。"""
+    deleted = 0
+    for task in _deadline_tasks(session, deadline_id):
+        session.delete(task)
+        deleted += 1
+    return deleted
+
+
 def sync_deadline_warning(
     session: Session, deadline: Deadline, *, asset: IpAsset | None = None,
     operator: str = "",
 ) -> dict:
-    """期限编辑/延期后的提醒待办同步。
+    """期限新增/编辑/延期后的提醒待办同步（简单模式，不依赖规则引擎）。
 
     - 期限已完成：关闭其未完成提醒待办；
-    - 期限待处理：已有待办则同步截止日；曾关闭过的重新激活；没有任何待办时按规则补建一条。
+    - 期限待处理：已有待办则同步标题、类型、截止日与备注；曾关闭过的重新激活；
+      没有任何待办且「期限提醒」开关开启时补建一条简单提醒待办。
     """
     stats = {"created": 0, "updated": 0, "closed": 0}
     if deadline.status == "已完成":
         stats["closed"] = close_deadline_todos(session, deadline.id, operator=operator)
         return stats
-    tasks = _deadline_tasks(session, deadline.id)
+    if asset is None and deadline.asset_id:
+        asset = session.get(IpAsset, deadline.asset_id)
+    tasks = sorted(_deadline_tasks(session, deadline.id), key=lambda t: t.id)
     active = [t for t in tasks if t.status in ACTIVE_TASK_STATUSES]
     now = utcnow()
+    title = _deadline_reminder_title(deadline)
+    kind = _deadline_reminder_kind(deadline)
+    note = _deadline_reminder_note(deadline)
     if active:
         for task in active:
+            task.title = title
+            task.kind = kind
             task.due_on = deadline.due_on
+            task.note = note
+            if asset is not None and not task.assignee:
+                task.assignee = asset.owner or ""
             task.updated_at = now
             stats["updated"] += 1
         return stats
+    if not _deadline_reminder_enabled(session):
+        return stats
     if tasks:
         # 曾关闭过的提醒待办随期限重新打开
-        task = sorted(tasks, key=lambda t: t.id)[-1]
+        task = tasks[-1]
+        task.title = title
+        task.kind = kind
+        task.due_on = deadline.due_on
+        task.note = note
         task.status = "待处理"
         task.completed_at = None
         task.completed_by = ""
-        task.due_on = deadline.due_on
+        if asset is not None:
+            task.assignee = asset.owner or task.assignee
         task.updated_at = now
         stats["updated"] += 1
         return stats
-    if asset is not None:
-        stats = sync_case_todos(
-            session,
-            asset.id,
-            "deadline_changed",
-            operator=operator,
-            context={"deadline_id": deadline.id, "deadline": deadline, "due": deadline.due_on},
+    session.add(
+        Task(
+            asset_id=deadline.asset_id,
+            title=title,
+            assignee=(asset.owner if asset else "") or "",
+            created_by=operator or "system",
+            status="待处理",
+            priority="普通",
+            due_on=deadline.due_on,
+            kind=kind,
+            source_type="deadline",
+            source_id=deadline.id,
+            rule_key=DEADLINE_RULE_KEY,
+            dedupe_key=f"deadline:{deadline.id}:{DEADLINE_RULE_KEY}",
+            tags="[]",
+            note=note,
+            created_at=now,
+            updated_at=now,
         )
+    )
+    stats["created"] += 1
     return stats
 
 
@@ -670,24 +748,25 @@ def assign_deadline_followup(
 ) -> Task:
     """指派跟进期限：确保有一条指派给新负责人的未完成期限提醒待办。"""
     now = utcnow()
-    late = deadline.due_on < date.today()
-    title = (
-        f"跟进逾期期限：{deadline.title}" if late else f"跟进期限：{deadline.title}"
-    )[:128]
+    title = _deadline_reminder_title(deadline)
+    kind = _deadline_reminder_kind(deadline)
+    reminder_note = _deadline_reminder_note(deadline)
+    if note:
+        reminder_note = f"{reminder_note} · 指派说明：{note}"[:256]
     tasks = sorted(_deadline_tasks(session, deadline.id), key=lambda t: t.id)
     active = [t for t in tasks if t.status in ACTIVE_TASK_STATUSES]
     target = active[-1] if active else (tasks[-1] if tasks else None)
     if target is not None:
         target.title = title
+        target.kind = kind
         target.assignee = assignee
         target.due_on = deadline.due_on
         target.status = "待处理"
         target.completed_at = None
         target.completed_by = ""
-        target.priority = "高"
+        target.priority = "普通"
+        target.note = reminder_note
         target.updated_at = now
-        if note:
-            target.note = note[:256]
         return target
     task = Task(
         asset_id=asset.id,
@@ -695,15 +774,15 @@ def assign_deadline_followup(
         assignee=assignee,
         created_by=operator or "system",
         status="待处理",
-        priority="高",
+        priority="普通",
         due_on=deadline.due_on,
-        kind="期限提醒",
+        kind=kind,
         source_type="deadline",
         source_id=deadline.id,
         rule_key=DEADLINE_RULE_KEY,
         dedupe_key=f"deadline:{deadline.id}:{DEADLINE_RULE_KEY}",
         tags="[]",
-        note=note[:256],
+        note=reminder_note,
         created_at=now,
         updated_at=now,
     )
@@ -724,13 +803,11 @@ def scan_deadline_todos(session: Session, *, operator: str = "system") -> dict:
     for deadline in deadlines:
         if deadline.asset_id is None:
             continue
-        stats = sync_case_todos(
-            session, deadline.asset_id, "deadline_changed", operator=operator,
-            context={"deadline_id": deadline.id, "deadline": deadline, "due": deadline.due_on},
-        )
-        for key in ("created", "updated", "closed", "skipped"):
+        asset = session.get(IpAsset, deadline.asset_id)
+        stats = sync_deadline_warning(session, deadline, asset=asset, operator=operator)
+        for key in ("created", "updated", "closed"):
             result[key] += stats.get(key, 0)
-    if result["created"]:
+    if result["created"] or result["updated"] or result["closed"]:
         session.commit()
     return result
 
@@ -874,10 +951,17 @@ def _parse_list(value: str | None) -> list:
 
 
 def create_manual_todo(session: Session, payload: dict, *, operator: str = "") -> dict:
+    asset_id = payload.get("asset_id") or None
+    asset = session.get(IpAsset, asset_id) if asset_id else None
+    if asset_id and asset is None:
+        raise TodoError("关联案件不存在", 404)
+    assignee = str(payload.get("assignee") or "").strip()
+    if not assignee and asset is not None:
+        assignee = asset.owner or ""
     task = Task(
-        asset_id=payload.get("asset_id") or None,
+        asset_id=asset_id,
         title=str(payload.get("title") or "").strip(),
-        assignee=str(payload.get("assignee") or "").strip(),
+        assignee=assignee,
         external_owner=str(payload.get("external_owner") or "").strip(),
         created_by=operator or "manual",
         status="待处理",
@@ -910,6 +994,35 @@ def patch_todo(session: Session, todo_id: int, payload: dict, *, operator: str =
             raise TodoError("复核任务请通过「通过复核 / 退回修改」处理，不能直接修改状态", 409)
         if status not in ACTIVE_TASK_STATUSES + CLOSED_TASK_STATUSES:
             raise TodoError("无效的待办状态", 422)
+        if task.rule_key == DEADLINE_RULE_KEY and task.source_id:
+            deadline = session.get(Deadline, task.source_id)
+            if status == "已完成" and deadline is not None and deadline.status != "已完成":
+                # 期限提醒勾选完成 = 同步办结对应期限（缴费期限会继续同步费用台账）
+                from app.schemas.ip import DeadlineHandle
+                from app.services import ip_service
+
+                try:
+                    ip_service.handle_deadline(
+                        session,
+                        deadline.id,
+                        DeadlineHandle(
+                            action="办结",
+                            note="由待办标记完成同步办结",
+                            operator=operator or "",
+                        ),
+                    )
+                except Exception as exc:  # OverdueError 等业务异常
+                    raise TodoError(str(exc), 409) from exc
+                refreshed = session.get(Task, todo_id)
+                return _todo_item(session, refreshed or task)
+            if (
+                status not in CLOSED_TASK_STATUSES
+                and deadline is not None
+                and deadline.status == "已完成"
+            ):
+                raise TodoError(
+                    "对应期限已办结，如需重新办理请先在期限管理中重新打开期限", 409
+                )
         if status in CLOSED_TASK_STATUSES:
             task.completed_by = operator or "manual"
             task.completed_at = utcnow()
@@ -919,6 +1032,18 @@ def patch_todo(session: Session, todo_id: int, payload: dict, *, operator: str =
         task.status = status
     if "starred" in payload:
         task.starred = bool(payload["starred"])
+    is_reminder = (
+        task.rule_key == DEADLINE_RULE_KEY
+        and bool(task.source_id)
+        and session.get(Deadline, task.source_id) is not None
+    )
+    if is_reminder:
+        if "title" in payload and str(payload["title"] or "").strip() != (task.title or ""):
+            raise TodoError("期限提醒的标题随期限同步，请在「期限管理」中修改对应期限", 409)
+        if "due_on" in payload and payload["due_on"] != task.due_on:
+            raise TodoError("期限提醒的截止日随期限同步，请在「期限管理」中修改截止日期", 409)
+        if "priority" in payload and str(payload["priority"]) != task.priority:
+            raise TodoError("期限提醒固定为普通优先级，无需单独调整", 409)
     if "priority" in payload:
         task.priority = str(payload["priority"])
     if "due_on" in payload:
@@ -931,7 +1056,10 @@ def patch_todo(session: Session, todo_id: int, payload: dict, *, operator: str =
         task.external_owner = str(payload["external_owner"] or "").strip()
         task.manual_override = True
     if "title" in payload:
-        task.title = str(payload["title"] or "").strip()
+        title = str(payload["title"] or "").strip()
+        if not title:
+            raise TodoError("待办标题不能为空", 422)
+        task.title = title
         task.manual_override = True
     if "note" in payload:
         task.note = str(payload["note"] or "").strip()
@@ -975,6 +1103,12 @@ def batch_todos(session: Session, ids: list[int], op: str, value: str = "", *, o
         _review_pending(session, task) for task in tasks
     ):
         raise TodoError("选中的事项包含复核任务，请在右侧完成「通过复核 / 退回修改」", 409)
+    if op in ("complete", "cancel") and any(
+        task.rule_key == DEADLINE_RULE_KEY and task.source_id for task in tasks
+    ):
+        raise TodoError(
+            "选中的事项包含期限提醒，请在卡片上点击「办理期限」完成对应期限", 409
+        )
     count = 0
     for task in tasks:
         if op in ("complete", "todo"):
@@ -1035,6 +1169,19 @@ def _todo_item(session: Session, task: Task, asset: IpAsset | None = None) -> di
     checklist: list[str] = []
     checked: list[bool] = []
     review_status = ""
+    deadline_category = ""
+    source_tag = source_tag_of(task.source_type, task.rule_key)
+    source_label = SOURCE_TAG_LABELS[source_tag]
+    deadline = None
+    if task.rule_key == DEADLINE_RULE_KEY and task.source_id:
+        deadline = session.get(Deadline, task.source_id)
+        if deadline is not None:
+            deadline_category = (
+                "fee" if deadline.kind in FEE_DEADLINE_KINDS else "workflow"
+            )
+            source_label = "缴费期限" if deadline_category == "fee" else "流程期限"
+        else:
+            source_label = "期限提醒"
     if task.source_type == "review" and task.source_id:
         review = session.get(ReviewItem, task.source_id)
         if review is not None:
@@ -1054,8 +1201,11 @@ def _todo_item(session: Session, task: Task, asset: IpAsset | None = None) -> di
         "id": task.id,
         "title": task.title,
         "source_type": task.source_type,
-        "source_tag": source_tag_of(task.source_type, task.rule_key),
-        "source_label": SOURCE_TAG_LABELS[source_tag_of(task.source_type, task.rule_key)],
+        "source_tag": source_tag,
+        "source_label": source_label,
+        "kind": task.kind,
+        "deadline_category": deadline_category,
+        "is_deadline_reminder": bool(deadline is not None),
         "source_id": task.source_id,
         "rule_key": task.rule_key,
         "asset_id": task.asset_id,
@@ -1265,6 +1415,7 @@ def todo_detail(session: Session, todo_id: int, *, operator: str = "") -> dict |
         return None
     item = _todo_item(session, task)
     review = None
+    deadline_summary = None
     if task.source_type == "review" and task.source_id:
         r = session.get(ReviewItem, task.source_id)
         if r is not None:
@@ -1273,6 +1424,27 @@ def todo_detail(session: Session, todo_id: int, *, operator: str = "") -> dict |
                 "note": r.note,
                 "decided_by": r.decided_by,
                 "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+            }
+    if task.rule_key == DEADLINE_RULE_KEY and task.source_id:
+        d = session.get(Deadline, task.source_id)
+        if d is not None:
+            d_days, d_label = _due_meta(d.due_on)
+            if d.status == "已完成":
+                d_label = "已完成"
+            d_overdue = d.status != "已完成" and d_days is not None and d_days < 0
+            deadline_summary = {
+                "id": d.id,
+                "title": d.title,
+                "kind": d.kind,
+                "category": "fee" if d.kind in FEE_DEADLINE_KINDS else "workflow",
+                "due_on": d.due_on.isoformat(),
+                "status": d.status,
+                "amount": d.amount,
+                "note": d.note or "",
+                "days_left": d_days,
+                "due_label": d_label,
+                "overdue": d_overdue,
+                "overdue_days": abs(d_days) if d_overdue and d_days is not None else 0,
             }
     history = []
     if task.asset_id:
@@ -1301,7 +1473,13 @@ def todo_detail(session: Session, todo_id: int, *, operator: str = "") -> dict |
                 "owner": asset.owner,
                 "due_on": asset.due_on.isoformat() if asset.due_on else None,
             }
-    return {**item, "review": review, "history": history, "asset_summary": asset_summary}
+    return {
+        **item,
+        "review": review,
+        "deadline": deadline_summary,
+        "history": history,
+        "asset_summary": asset_summary,
+    }
 
 
 # ---------------------------------------------------------------------------

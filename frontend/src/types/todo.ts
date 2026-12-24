@@ -40,6 +40,11 @@ export interface TodoItem {
   source_type: TodoSourceType;
   source_tag: string;
   source_label: string;
+  /** 待办类型：复核 / 缴费提醒 / 流程提醒 / 手动待办 等 */
+  kind: string;
+  /** 期限提醒所属业务线：fee=缴费期限 workflow=案件流程 */
+  deadline_category?: "fee" | "workflow" | "";
+  is_deadline_reminder?: boolean;
   source_id: number | null;
   rule_key: string;
   asset_id: number | null;
@@ -103,6 +108,21 @@ export interface TodoAssetSummary {
   due_on: string | null;
 }
 
+export interface TodoDeadlineSummary {
+  id: number;
+  title: string;
+  kind: string;
+  category: "fee" | "workflow";
+  due_on: string;
+  status: string;
+  amount: number | null;
+  note: string;
+  days_left: number | null;
+  due_label: string;
+  overdue: boolean;
+  overdue_days: number;
+}
+
 export interface TodoDetail extends TodoItem {
   review: {
     status: string;
@@ -110,6 +130,8 @@ export interface TodoDetail extends TodoItem {
     decided_by: string;
     decided_at: string | null;
   } | null;
+  /** 期限提醒对应的期限详情；非期限提醒为 null */
+  deadline: TodoDeadlineSummary | null;
   history: TodoHistory[];
   asset_summary: TodoAssetSummary | null;
 }

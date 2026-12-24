@@ -43,13 +43,11 @@ async def _notify_loop() -> None:
                     last_dispatch_at = now
                 # 到期闹钟按具体时刻精确触发，每分钟轻量扫描一次（内部有 ref_key 幂等去重）
                 notify_service.dispatch_alarm_reminders(db)
-                # 每日一次兜底扫描期限待办；按日期分桶，同一天只跑一次
+                # 每日一次兜底清理；不自动补建期限/待办，所有期限与待办均由用户手动设置
                 today = date.today()
                 if last_scan_date != today:
                     # 先清理逾期过久的未处理记录，避免当天生成的待办反复被清理又重建
                     overdue_cleanup_service.run_if_due(db)
-                    todo_service.scan_deadline_todos(db)
-                    # 已关闭每日自动生成「跟进逾期案件」待办：保持待办可控，逾期跟进改为人工指派
                     # 复核记录已决策但任务仍活跃的历史数据，自动归档
                     todo_service.reconcile_review_todos(db)
                     last_scan_date = today
