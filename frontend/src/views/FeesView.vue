@@ -1803,7 +1803,7 @@ onBeforeUnmount(() => {
 .fee-type-icon.type-trademark { background: var(--beige); color: var(--beige-ink); }
 .fee-type-icon.type-other { background: var(--gray); color: var(--gray-ink); }
 .fee-name strong { display: block; overflow: hidden; max-width: 280px; color: var(--ink); font-size: var(--fs-xs); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.fee-name span { display: block; overflow: hidden; max-width: 280px; margin-top: 1px; color: var(--muted-strong); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.fee-name > div > span { display: block; overflow: hidden; max-width: 280px; margin-top: 1px; color: var(--muted-strong); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
 .year-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-soft); color: var(--ink-2); font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap; }
 .money { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .money.saved { color: var(--primary); font-weight: 600; }
@@ -1836,7 +1836,7 @@ onBeforeUnmount(() => {
 .timeline-patent { display: flex; flex: 0 0 260px; min-width: 0; align-items: center; gap: 9px; }
 .patent-avatar { display: grid; flex: none; width: 32px; height: 32px; border-radius: 9px; background: var(--primary-soft); color: var(--primary); place-items: center; }
 .timeline-patent strong { display: block; overflow: hidden; color: var(--ink); font-size: var(--fs-xs); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.timeline-patent span { display: block; overflow: hidden; margin-top: 1px; color: var(--muted-strong); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.timeline-patent > div > span { display: block; overflow: hidden; margin-top: 1px; color: var(--muted-strong); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
 .year-track { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .year-node { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted-strong); font-size: var(--fs-2xs); cursor: default; }
 .node-dot { width: 5px; height: 5px; border-radius: 50%; background: #c28a53; }
