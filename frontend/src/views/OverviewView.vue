@@ -516,7 +516,7 @@
               class="link tl-more"
               :to="{
                 path: '/deadlines',
-                query: { view: 'list', kind: '年费缴纳' },
+                query: { view: 'list', category: 'fee' },
               }"
             >
               查看全部

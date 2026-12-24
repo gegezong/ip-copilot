@@ -461,10 +461,12 @@ export const api = {
       }[];
     };
   },
-  deadlines: (scope = "all") =>
-    request<{ metrics: Overview["metrics"]; items: import("@/types/ip").DeadlineItem[] }>(
-      `/deadlines${query({ scope })}`,
-    ),
+  deadlines: (scope = "all", category?: string) =>
+    request<{
+      metrics: Overview["metrics"];
+      category_counts?: { workflow: number; fee: number };
+      items: import("@/types/ip").DeadlineItem[];
+    }>(`/deadlines${query({ scope, category })}`),
   createDeadline: (payload: DeadlineCreateInput) =>
     request<import("@/types/ip").DeadlineItem>("/deadlines", {
       method: "POST",

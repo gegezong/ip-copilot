@@ -216,6 +216,7 @@ export interface DeadlineItem {
   owner: string;
   title: string;
   kind: string;
+  category?: "workflow" | "fee";
   due_on: string;
   days_left: number | null;
   due_label: string;
@@ -230,6 +231,7 @@ export interface DeadlineItem {
 export interface DeadlineUpdateInput {
   title?: string;
   kind?: string;
+  category?: "workflow" | "fee";
   due_on?: string;
   status?: string;
   amount?: number;
@@ -542,6 +544,7 @@ export interface DeadlineCreateInput {
   asset_id: number;
   title: string;
   kind: string;
+  category?: "workflow" | "fee";
   due_on: string;
   status?: string;
   amount?: number;

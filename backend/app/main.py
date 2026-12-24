@@ -49,8 +49,7 @@ async def _notify_loop() -> None:
                     # 先清理逾期过久的未处理记录，避免当天生成的待办反复被清理又重建
                     overdue_cleanup_service.run_if_due(db)
                     todo_service.scan_deadline_todos(db)
-                    # 案件截止日已过且未处理的，自动生成逾期提醒待办
-                    todo_service.ensure_overdue_asset_todos(db)
+                    # 已关闭每日自动生成「跟进逾期案件」待办：保持待办可控，逾期跟进改为人工指派
                     # 复核记录已决策但任务仍活跃的历史数据，自动归档
                     todo_service.reconcile_review_todos(db)
                     last_scan_date = today

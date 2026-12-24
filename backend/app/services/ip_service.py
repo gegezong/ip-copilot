@@ -2396,22 +2396,48 @@ def dashboard(session: Session) -> dict:
     }
 
 
-def deadline_page(session: Session, scope: str = "all") -> dict:
+# 期限业务分类：缴费期限（年费/官费）与案件流程（节点/答复等）分账管理
+FEE_DEADLINE_KINDS = frozenset({"年费缴纳", "官费缴纳"})
+DEADLINE_CATEGORIES = ("workflow", "fee")
+
+
+def deadline_category(kind: str | None) -> str:
+    """按期限类型归入「缴费期限」或「案件流程」。"""
+    return "fee" if (kind or "") in FEE_DEADLINE_KINDS else "workflow"
+
+
+def _deadline_category_condition(category: str | None):
+    if category == "fee":
+        return Deadline.kind.in_(FEE_DEADLINE_KINDS)
+    if category == "workflow":
+        return Deadline.kind.not_in(FEE_DEADLINE_KINDS)
+    return None
+
+
+def deadline_page(session: Session, scope: str = "all", category: str | None = None) -> dict:
     today = date.today()
     week_end = today + timedelta(days=7)
     month_start = today.replace(day=1)
+    cat_cond = _deadline_category_condition(category)
+
+    def _scoped(stmt):
+        return stmt.where(cat_cond) if cat_cond is not None else stmt
 
     if scope == "week":
-        base = select(Deadline).where(
-            Deadline.status != "已完成", Deadline.due_on >= today, Deadline.due_on <= week_end
+        base = _scoped(
+            select(Deadline).where(
+                Deadline.status != "已完成", Deadline.due_on >= today, Deadline.due_on <= week_end
+            )
         )
     elif scope == "attention":
-        base = select(Deadline).where(Deadline.status != "已完成", Deadline.due_on <= week_end)
+        base = _scoped(
+            select(Deadline).where(Deadline.status != "已完成", Deadline.due_on <= week_end)
+        )
     elif scope == "done":
-        base = select(Deadline).where(Deadline.status == "已完成")
+        base = _scoped(select(Deadline).where(Deadline.status == "已完成"))
     else:
         # 全部期限：未完成在前（按截止日升序），已完成不消失、排在其后（最近办完的在前）
-        base = select(Deadline)
+        base = _scoped(select(Deadline))
     done_flag = case((Deadline.status == "已完成", 1), else_=0)
     if scope == "done":
         rows = session.scalars(
@@ -2424,40 +2450,62 @@ def deadline_page(session: Session, scope: str = "all") -> dict:
 
     pending = (
         session.scalar(
-            select(func.count())
-            .select_from(Deadline)
-            .where(Deadline.status != "已完成")
+            _scoped(
+                select(func.count())
+                .select_from(Deadline)
+                .where(Deadline.status != "已完成")
+            )
         )
         or 0
     )
     week_count = (
         session.scalar(
-            select(func.count())
-            .select_from(Deadline)
-            .where(
-                Deadline.status != "已完成",
-                Deadline.due_on >= today,
-                Deadline.due_on <= week_end,
+            _scoped(
+                select(func.count())
+                .select_from(Deadline)
+                .where(
+                    Deadline.status != "已完成",
+                    Deadline.due_on >= today,
+                    Deadline.due_on <= week_end,
+                )
             )
         )
         or 0
     )
     attention = (
         session.scalar(
-            select(func.count())
-            .select_from(Deadline)
-            .where(Deadline.status != "已完成", Deadline.due_on <= week_end)
+            _scoped(
+                select(func.count())
+                .select_from(Deadline)
+                .where(Deadline.status != "已完成", Deadline.due_on <= week_end)
+            )
         )
         or 0
     )
     done_month = (
         session.scalar(
-            select(func.count())
-            .select_from(Deadline)
-            .where(Deadline.status == "已完成", Deadline.due_on >= month_start)
+            _scoped(
+                select(func.count())
+                .select_from(Deadline)
+                .where(Deadline.status == "已完成", Deadline.due_on >= month_start)
+            )
         )
         or 0
     )
+    category_counts = {
+        "workflow": session.scalar(
+            select(func.count()).select_from(Deadline).where(
+                Deadline.kind.not_in(FEE_DEADLINE_KINDS)
+            )
+        )
+        or 0,
+        "fee": session.scalar(
+            select(func.count()).select_from(Deadline).where(
+                Deadline.kind.in_(FEE_DEADLINE_KINDS)
+            )
+        )
+        or 0,
+    }
 
     asset_info = {
         asset_id: (name, case_no, owner)
@@ -2481,6 +2529,7 @@ def deadline_page(session: Session, scope: str = "all") -> dict:
                 "owner": owner,
                 "title": item.title,
                 "kind": item.kind,
+                "category": deadline_category(item.kind),
                 "due_on": item.due_on,
                 "days_left": days,
                 "due_label": label,
@@ -2499,6 +2548,7 @@ def deadline_page(session: Session, scope: str = "all") -> dict:
             {"label": "需要关注", "value": attention, "hint": "优先处理紧急事项"},
             {"label": "本月已完成", "value": done_month, "hint": "每个节点都记录"},
         ],
+        "category_counts": category_counts,
         "items": items,
     }
 
@@ -2912,6 +2962,7 @@ def _deadline_item(deadline: Deadline, asset: IpAsset | None) -> dict:
         "owner": asset.owner if asset else "",
         "title": deadline.title,
         "kind": deadline.kind,
+        "category": deadline_category(deadline.kind),
         "due_on": deadline.due_on,
         "days_left": days,
         "due_label": label,

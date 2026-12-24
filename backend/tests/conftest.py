@@ -5,7 +5,9 @@
 """
 
 import hashlib
+import json
 import os
+from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 
@@ -23,17 +25,31 @@ from app.db.base import Base  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.auth import User, UserSession  # noqa: E402
-from app.services import auth_service  # noqa: E402
+from app.models.system import SystemConfig  # noqa: E402
+from app.services import auth_service, settings_service  # noqa: E402
 
 _ADMIN_TOKEN = "pytest-admin-token"
 
 
 @pytest.fixture()
 def client():
-    """建表 + 管理员会话；测试结束后清表。"""
+    """建表 + 管理员会话；测试结束后清表。
+
+    规则引擎测试需要覆盖全部规则，因此测试库显式启用所有默认规则，
+    不受运行库「默认仅保留 3 条核心规则」收敛策略的影响。
+    """
     Base.metadata.create_all(bind=engine)
     token_hash = hashlib.sha256(_ADMIN_TOKEN.encode("utf-8")).hexdigest()
     with SessionLocal() as session:
+        all_enabled = deepcopy(settings_service.DEFAULT_TODO_RULES)
+        for rule in all_enabled["rules"]:
+            rule["enabled"] = True
+        session.merge(
+            SystemConfig(
+                key=settings_service.TODO_RULES_KEY,
+                value=json.dumps(all_enabled, ensure_ascii=False),
+            )
+        )
         user = User(
             username="pytest_admin",
             password_hash=auth_service.hash_password("PytestAdmin#1"),

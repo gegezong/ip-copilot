@@ -1,6 +1,7 @@
 from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AssetCreate(BaseModel):
@@ -135,25 +136,48 @@ class FilterParseRequest(BaseModel):
     value_options: dict[str, list[str]] = Field(default_factory=dict)
 
 
+FEE_DEADLINE_KINDS = frozenset({"年费缴纳", "官费缴纳"})
+
+
+def _check_deadline_category(category: str | None, kind: str | None) -> None:
+    if category == "fee" and kind not in FEE_DEADLINE_KINDS:
+        raise ValueError("缴费期限的费用类别须为「年费缴纳」或「官费缴纳」")
+    if category == "workflow" and kind in FEE_DEADLINE_KINDS:
+        raise ValueError("案件流程的节点类型不能为缴费类别")
+
+
 class DeadlineCreate(BaseModel):
     asset_id: int
     title: str = Field(min_length=1, max_length=128)
     kind: str = Field(default="内部节点", max_length=32)
+    category: Literal["workflow", "fee"] | None = None
     due_on: date
     status: str = Field(default="待处理", pattern="^(待处理|已完成)$")
     amount: float = Field(default=0, ge=0)
     verified: bool = True
     note: str = Field(default="", max_length=256)
 
+    @model_validator(mode="after")
+    def validate_category(self):
+        _check_deadline_category(self.category, self.kind)
+        return self
+
 
 class DeadlineUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=128)
     kind: str | None = Field(default=None, max_length=32)
+    category: Literal["workflow", "fee"] | None = None
     due_on: date | None = None
     status: str | None = Field(default=None, pattern="^(待处理|已完成)$")
     amount: float | None = Field(default=None, ge=0)
     note: str | None = Field(default=None, max_length=256)
     operator: str = Field(default="", max_length=64)
+
+    @model_validator(mode="after")
+    def validate_category(self):
+        if self.kind is not None:
+            _check_deadline_category(self.category, self.kind)
+        return self
 
 
 class DeadlineOverdueHandle(BaseModel):

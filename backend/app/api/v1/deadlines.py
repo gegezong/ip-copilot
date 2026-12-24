@@ -22,9 +22,10 @@ def _operator(request: Request, given: str = "") -> str:
 @router.get("/deadlines")
 def list_deadlines(
     scope: str = Query("all", pattern="^(all|week|attention|done)$"),
+    category: str | None = Query(None, pattern="^(workflow|fee)$"),
     db: Session = Depends(get_db),
 ) -> dict:
-    return ip_service.deadline_page(db, scope)
+    return ip_service.deadline_page(db, scope, category)
 
 
 @router.post("/deadlines", status_code=status.HTTP_201_CREATED)

@@ -8,7 +8,7 @@
         <div>
           <h2 class="card-title">待办规则</h2>
           <p class="card-subtitle">
-            设置案件阶段变化、复核结果等事件发生时，系统自动生成、更新或关闭待办事项的规则。保存后立即生效。
+            默认仅启用 3 条核心规则（期限提醒、待答复任务、归档关闭），避免自动生成过多待办；其余规则保持关闭，可按需开启。
           </p>
         </div>
       </div>
@@ -77,6 +77,7 @@
           <div class="rule-info">
             <div class="rule-top">
               <span class="rule-name">{{ displayName(rule) }}</span>
+              <span v-if="CORE_RULE_KEYS.has(rule.key)" class="rule-core">核心</span>
               <span class="rule-kind" :class="ruleViews[index]?.tone">
                 {{ ruleViews[index]?.kind }}
               </span>
@@ -173,6 +174,9 @@ interface ActionView {
   kind: string;
   tone: RuleTone;
 }
+
+/** 默认保留的核心规则：期限提醒、待答复流程任务、归档关闭 */
+const CORE_RULE_KEYS = new Set(["deadline_warning", "response_on_pending", "close_on_archive"]);
 
 const FIELD_LABELS: Record<string, string> = {
   owner: "负责人",
@@ -706,6 +710,18 @@ function buildRuleView(
   font-size: var(--fs-sm);
   font-weight: 650;
   line-height: 1.4;
+}
+
+.rule-core {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1.6;
 }
 
 .rule-kind {

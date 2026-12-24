@@ -1,5 +1,6 @@
 """期限管理：编辑 / 删除 / 期限级逾期处理闭环。"""
 
+import json
 from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
@@ -230,3 +231,58 @@ def test_asset_level_postpone_also_reschedules_matching_deadline(client: TestCli
     current = next(i for i in items if i["id"] == deadline["id"])
     assert current["due_on"] == new_due.isoformat()
     assert current["overdue"] is False
+
+
+def test_deadline_category_split_and_validation(client: TestClient) -> None:
+    """案件流程 / 缴费期限两类业务独立筛选，且类别与费用类型强校验。"""
+    asset = _create_asset(client, "类别解耦测试案")
+    due = date.today() + timedelta(days=6)
+    workflow = _create_deadline(
+        client, asset["id"], title="答复审查意见", kind="审查意见答复", due_on=due
+    )
+    fee = client.post(
+        "/api/v1/deadlines",
+        json={
+            "asset_id": asset["id"],
+            "title": "第 3 年年费缴纳",
+            "kind": "年费缴纳",
+            "category": "fee",
+            "amount": 900,
+            "due_on": due.isoformat(),
+        },
+    )
+    assert fee.status_code == 201, fee.text
+    fee_item = fee.json()
+
+    # 类别由类型决定，创建与列表一致
+    assert workflow["category"] == "workflow"
+    assert fee_item["category"] == "fee"
+
+    workflow_page = client.get("/api/v1/deadlines", params={"category": "workflow"}).json()
+    fee_page = client.get("/api/v1/deadlines", params={"category": "fee"}).json()
+    assert workflow["id"] in {i["id"] for i in workflow_page["items"]}
+    assert fee_item["id"] not in {i["id"] for i in workflow_page["items"]}
+    assert fee_item["id"] in {i["id"] for i in fee_page["items"]}
+    assert workflow["id"] not in {i["id"] for i in fee_page["items"]}
+    assert workflow_page["category_counts"]["workflow"] >= 1
+    assert fee_page["category_counts"]["fee"] >= 1
+
+    # 类别与类型不匹配时拒绝
+    bad = client.post(
+        "/api/v1/deadlines",
+        json={
+            "asset_id": asset["id"],
+            "title": "错配类别",
+            "kind": "内部节点",
+            "category": "fee",
+            "due_on": due.isoformat(),
+        },
+    )
+    assert bad.status_code == 422
+    assert "缴费期限" in json.dumps(bad.json(), ensure_ascii=False)
+
+    bad_update = client.patch(
+        f"/api/v1/deadlines/{workflow['id']}",
+        json={"kind": "年费缴纳", "category": "workflow"},
+    )
+    assert bad_update.status_code == 422

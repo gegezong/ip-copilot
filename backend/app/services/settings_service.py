@@ -239,7 +239,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "review_on_audit",
             "name": "进入审核中派发复核",
-            "enabled": True,
+            "enabled": False,
             "event": "stage_changed",
             "conditions": {"to_stage": ["审核中"]},
             "action": {
@@ -255,7 +255,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "review_on_ready",
             "name": "进入待提交派发提交材料复核",
-            "enabled": True,
+            "enabled": False,
             "event": "stage_changed",
             "conditions": {"to_stage": ["待提交"]},
             "action": {
@@ -271,7 +271,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "close_review_on_pass",
             "name": "复核通过后关闭当前待办",
-            "enabled": True,
+            "enabled": False,
             "event": "review_decided",
             "conditions": {"decision": ["通过复核"]},
             "action": {"type": "close_todos", "source_type": "review"},
@@ -280,7 +280,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "correction_on_return",
             "name": "复核退回后生成补正任务",
-            "enabled": True,
+            "enabled": False,
             "event": "review_decided",
             "conditions": {"decision": ["退回修改"]},
             "action": {
@@ -311,7 +311,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "sync_on_owner_change",
             "name": "负责人变化时同步待办",
-            "enabled": True,
+            "enabled": False,
             "event": "asset_updated",
             "conditions": {"changed_fields": ["owner"]},
             "action": {"type": "sync_owner"},
@@ -320,7 +320,7 @@ DEFAULT_TODO_RULES: dict = {
         {
             "key": "sync_on_due_change",
             "name": "期限变化时同步待办",
-            "enabled": True,
+            "enabled": False,
             "event": "asset_updated",
             "conditions": {"changed_fields": ["due_on"]},
             "action": {"type": "sync_due"},
