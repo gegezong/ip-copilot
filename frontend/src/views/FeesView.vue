@@ -1083,6 +1083,14 @@ function renderCharts() {
   if (trendChartRef.value) {
     trendChart ??= echarts.init(trendChartRef.value);
     const trend = monthlyTrend.value;
+    // 纵轴固定 6 档刻度：取整到 5 等分的上限
+    const peakPayable = Math.max(0, ...trend.map((item) => item.payable));
+    const rawStep = Math.max(1, peakPayable / 5);
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const ratio = rawStep / magnitude;
+    const niceRatio = ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 2.5 ? 2.5 : ratio <= 5 ? 5 : 10;
+    const axisStep = niceRatio * magnitude;
+    const axisMax = axisStep * 5;
     trendChart.setOption(
       {
         animationDuration: 500,
@@ -1107,13 +1115,19 @@ function renderCharts() {
         },
         yAxis: {
           type: "value",
-          splitNumber: 4,
+          min: 0,
+          max: axisMax,
+          interval: axisStep,
           axisLine: { show: false },
           axisTick: { show: false },
           axisLabel: {
             color: "#7a817a",
             fontSize: 10,
-            formatter: (value: number) => (value >= 1000 ? `¥${Math.round(value / 1000)}k` : `¥${value}`),
+            formatter: (value: number) => {
+              if (value < 1000) return `¥${Math.round(value)}`;
+              const k = Math.round(value / 100) / 10;
+              return `¥${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+            },
           },
           splitLine: { lineStyle: { color: "#eef1ed", type: "dashed" } },
         },
