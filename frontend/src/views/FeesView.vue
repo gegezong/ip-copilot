@@ -1041,30 +1041,39 @@ function renderCharts() {
     statusChart.setOption(
       {
         animationDuration: 400,
-        grid: { left: 40, right: 18, top: 14, bottom: 24 },
-        tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true },
+        grid: { left: 14, right: 14, top: 22, bottom: 8, containLabel: true },
+        tooltip: {
+          trigger: "axis",
+          confine: true,
+          axisPointer: { type: "shadow", shadowStyle: { color: "rgba(46,91,69,.06)" } },
+          formatter: (params: { name: string; value: number }[]) =>
+            params[0] ? `${params[0].name}：${params[0].value} 笔` : "",
+        },
         xAxis: {
           type: "category",
           data: statusDistribution.value.map((item) => item.name),
           axisTick: { show: false },
-          axisLine: { lineStyle: { color: "#dfe5dd" } },
-          axisLabel: { color: "#6b706b", fontSize: 11 },
+          axisLine: { lineStyle: { color: "#e5e9e3" } },
+          axisLabel: { color: "#7a817a", fontSize: 11, margin: 10 },
         },
         yAxis: {
           type: "value",
           minInterval: 1,
-          splitLine: { lineStyle: { color: "#eef1ec" } },
-          axisLabel: { color: "#6b706b", fontSize: 10 },
+          splitNumber: 4,
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { lineStyle: { color: "#eef1ed", type: "dashed" } },
+          axisLabel: { show: false },
         },
         series: [
           {
             type: "bar",
-            barWidth: 18,
+            barMaxWidth: 26,
             data: statusDistribution.value.map((item) => ({
               value: item.count,
-              itemStyle: { color: item.color, borderRadius: [4, 4, 0, 0] },
+              itemStyle: { color: item.color, borderRadius: [5, 5, 0, 0] },
             })),
-            label: { show: true, position: "top", color: "#4a4f4b", fontSize: 11 },
+            label: { show: true, position: "top", color: "#4b524c", fontSize: 11, fontWeight: 600 },
           },
         ],
       },
@@ -1073,44 +1082,46 @@ function renderCharts() {
   }
   if (trendChartRef.value) {
     trendChart ??= echarts.init(trendChartRef.value);
+    const trend = monthlyTrend.value;
     trendChart.setOption(
       {
         animationDuration: 500,
-        grid: { left: 48, right: 24, top: 16, bottom: 24 },
+        grid: { left: 52, right: 18, top: 18, bottom: 26 },
         tooltip: {
           trigger: "axis",
           confine: true,
-          formatter: (params: { axisValue: string; seriesName: string; value: number; marker: string }[]) => {
-            const rows = params
-              .map((p) => `${p.marker}${p.seriesName}：¥${formatMoney(p.value)}`)
-              .join("<br/>");
-            return `${params[0]?.axisValue ?? ""}<br/>${rows}`;
+          axisPointer: { type: "shadow", shadowStyle: { color: "rgba(46,91,69,.06)" } },
+          formatter: (params: { dataIndex?: number }[]) => {
+            const item = trend[params?.[0]?.dataIndex ?? 0];
+            if (!item) return "";
+            return `<strong>${selectedYear.value} 年 ${item.month}</strong><br/>原价：¥${formatMoney(item.payable + item.saved)}<br/>预计实付：¥${formatMoney(item.payable)}<br/>节约费用：¥${formatMoney(item.saved)}`;
           },
         },
         xAxis: {
           type: "category",
-          data: monthlyTrend.value.map((item) => item.month),
+          boundaryGap: true,
+          data: trend.map((item) => item.month),
           axisTick: { show: false },
-          axisLine: { lineStyle: { color: "#dfe5dd" } },
-          axisLabel: { color: "#6b706b", fontSize: 10 },
+          axisLine: { lineStyle: { color: "#e5e9e3" } },
+          axisLabel: { color: "#7a817a", fontSize: 11, margin: 10 },
         },
-        yAxis: [
-          {
-            type: "value",
-            splitLine: { lineStyle: { color: "#eef1ec" } },
-            axisLabel: {
-              color: "#6b706b",
-              fontSize: 10,
-              formatter: (value: number) => (value >= 10000 ? `${Math.round(value / 1000) / 10}万` : String(value)),
-            },
+        yAxis: {
+          type: "value",
+          splitNumber: 4,
+          axisLine: { show: false },
+          axisTick: { show: false },
+          axisLabel: {
+            color: "#7a817a",
+            fontSize: 10,
+            formatter: (value: number) => (value >= 1000 ? `¥${Math.round(value / 1000)}k` : `¥${value}`),
           },
-          { type: "value", splitLine: { show: false }, axisLabel: { show: false } },
-        ],
+          splitLine: { lineStyle: { color: "#eef1ed", type: "dashed" } },
+        },
         series: [
           {
             name: "预计实付",
             type: "bar",
-            barWidth: 10,
+            barMaxWidth: 26,
             itemStyle: {
               color: {
                 type: "linear",
@@ -1123,20 +1134,20 @@ function renderCharts() {
                   { offset: 1, color: "#a8c9b4" },
                 ],
               },
-              borderRadius: [3, 3, 0, 0],
+              borderRadius: [5, 5, 0, 0],
             },
-            data: monthlyTrend.value.map((item) => Math.round(item.payable)),
+            emphasis: { itemStyle: { color: "#2e5b45" } },
+            data: trend.map((item) => Math.round(item.payable)),
           },
           {
             name: "节约费用",
             type: "line",
-            yAxisIndex: 1,
             smooth: true,
             symbol: "circle",
-            symbolSize: 5,
-            lineStyle: { color: "#c28a53", width: 2 },
-            itemStyle: { color: "#c28a53" },
-            data: monthlyTrend.value.map((item) => Math.round(item.saved)),
+            symbolSize: 6,
+            lineStyle: { color: "#c28a53", width: 2.5 },
+            itemStyle: { color: "#c28a53", borderColor: "#fff", borderWidth: 1.5 },
+            data: trend.map((item) => Math.round(item.saved)),
           },
         ],
       },
