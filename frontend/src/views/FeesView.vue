@@ -542,9 +542,31 @@
         <p>系统找到 {{ planCandidates.length }} 条可延展记录。生成后会同步创建缴费期限提醒，取消勾选则本次不生成。</p>
       </div>
       <div class="plan-growth-row">
-        <span>金额调整比例</span>
-        <el-input-number v-model="growthPercent" :min="-50" :max="100" :step="1" :precision="1" controls-position="right" />
-        <span class="plan-growth-unit">%</span>
+        <span class="plan-growth-label">金额调整比例</span>
+        <div class="growth-stepper">
+          <button type="button" aria-label="下调 1%" @click="stepGrowth(-1)">−</button>
+          <span class="growth-field">
+            <input
+              :value="growthInput"
+              type="text"
+              inputmode="decimal"
+              aria-label="金额调整比例"
+              @input="onGrowthInput"
+              @blur="normalizeGrowth"
+            />
+            <span class="growth-suffix">%</span>
+          </span>
+          <button type="button" aria-label="上调 1%" @click="stepGrowth(1)">+</button>
+        </div>
+        <div class="growth-presets">
+          <button
+            v-for="preset in GROWTH_PRESETS"
+            :key="preset"
+            type="button"
+            :class="{ active: growthPercent === preset }"
+            @click="syncGrowth(preset)"
+          >{{ preset > 0 ? `+${preset}` : preset }}%</button>
+        </div>
         <small>基于上一年度原价与节约费用同比例调整，默认 0%（保持不变）</small>
       </div>
       <div class="plan-candidates">
@@ -1497,6 +1519,29 @@ const planning = ref(false);
 const planCandidates = ref<FeePlanCandidate[]>([]);
 const selectedPlanIds = ref<number[]>([]);
 const growthPercent = ref(0);
+const growthInput = ref("0");
+const GROWTH_PRESETS = [-5, 0, 5, 10];
+
+function syncGrowth(value: number) {
+  const rounded = Math.round(value * 10) / 10;
+  const clamped = Math.min(100, Math.max(-50, Number.isFinite(rounded) ? rounded : 0));
+  growthPercent.value = clamped;
+  growthInput.value = String(clamped);
+}
+function stepGrowth(delta: number) {
+  syncGrowth(growthPercent.value + delta);
+}
+function onGrowthInput(event: Event) {
+  const raw = (event.target as HTMLInputElement).value.replace(/[^\d.-]/g, "");
+  growthInput.value = raw;
+  const parsed = Number(raw);
+  if (raw.trim() !== "" && raw !== "-" && Number.isFinite(parsed)) {
+    growthPercent.value = Math.min(100, Math.max(-50, parsed));
+  }
+}
+function normalizeGrowth() {
+  syncGrowth(Number(growthInput.value) || 0);
+}
 
 function planPreviewPayable(row: FeePlanCandidate): number {
   const factor = 1 + growthPercent.value / 100;
@@ -1529,6 +1574,7 @@ async function generateNextYear() {
     planCandidates.value = preview.candidates;
     selectedPlanIds.value = preview.candidates.map((item) => item.id);
     growthPercent.value = 0;
+    growthInput.value = "0";
     planDialogVisible.value = true;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "无法获取可生成计划");
@@ -1920,9 +1966,19 @@ onBeforeUnmount(() => {
 
 .plan-dialog-copy strong { display: block; color: var(--ink); font-size: var(--fs-base); font-weight: 650; }
 .plan-dialog-copy p { margin-top: 4px; color: var(--muted-strong); font-size: var(--fs-xs); line-height: 1.5; }
-.plan-growth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding: 9px 11px; border-radius: 10px; background: var(--surface-soft); color: var(--ink-2); font-size: var(--fs-xs); }
-.plan-growth-row small { flex: 1 1 100%; color: var(--muted-strong); font-size: var(--fs-2xs); }
-.plan-growth-unit { color: var(--muted-strong); }
+.plan-growth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); color: var(--ink-2); font-size: var(--fs-xs); }
+.plan-growth-label { font-weight: 600; }
+.growth-stepper { display: inline-flex; align-items: center; height: 30px; overflow: hidden; border: 1px solid #d7ddd6; border-radius: 9px; background: var(--surface); transition: border-color .15s ease, box-shadow .15s ease; }
+.growth-stepper:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(46, 91, 69, .12); }
+.growth-stepper > button { display: grid; width: 28px; height: 100%; border: 0; background: transparent; color: var(--primary); font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer; place-items: center; transition: background .15s ease; }
+.growth-stepper > button:hover { background: var(--primary-soft); }
+.growth-field { display: inline-flex; align-items: center; height: 100%; padding: 0 8px 0 4px; border-right: 1px solid var(--line-soft); border-left: 1px solid var(--line-soft); }
+.growth-field input { width: 40px; height: 100%; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: var(--fs-xs); font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; outline: none; }
+.growth-suffix { margin-left: 2px; color: var(--muted-strong); font-size: var(--fs-2xs); }
+.growth-presets { display: inline-flex; align-items: center; gap: 2px; }
+.growth-presets button { padding: 3px 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted-strong); font-size: var(--fs-2xs); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; transition: all .15s ease; }
+.growth-presets button:hover, .growth-presets button.active { border-color: #cfe2d5; background: var(--primary-soft); color: var(--primary); }
+.plan-growth-row small { flex: 1 1 100%; color: var(--muted-strong); font-size: var(--fs-2xs); line-height: 1.5; }
 .plan-candidates { display: flex; flex-direction: column; gap: 7px; max-height: 300px; margin-top: 12px; overflow: auto; }
 .plan-candidate { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .plan-candidate:hover { border-color: #cfe2d5; background: #fbfdfb; }
