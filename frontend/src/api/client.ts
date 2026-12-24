@@ -489,6 +489,39 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  fees: (params: { year?: number; fee_type?: string; status?: string; keyword?: string } = {}) =>
+    request<import("@/types/fee").FeePage>(`/fees${query(params)}`),
+  feePlanCandidates: (sourceYear: number, targetYear: number) =>
+    request<import("@/types/fee").FeePlanCandidates>(
+      `/fees/plan-candidates${query({ source_year: sourceYear, target_year: targetYear })}`,
+    ),
+  createFee: (payload: import("@/types/fee").FeeRecordInput & { asset_id: number }) =>
+    request<import("@/types/fee").FeeRecord>("/fees", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateFee: (id: number, payload: import("@/types/fee").FeeRecordInput) =>
+    request<import("@/types/fee").FeeRecord>(`/fees/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  payFee: (id: number, payload: { paid: boolean; paid_on?: string | null }) =>
+    request<import("@/types/fee").FeeRecord>(`/fees/${id}/pay`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteFee: (id: number) =>
+    request<{ id: number }>(`/fees/${id}`, { method: "DELETE" }),
+  generateFeePlan: (payload: {
+    source_year: number;
+    target_year: number;
+    ids?: number[];
+    growth_percent?: number;
+  }) =>
+    request<import("@/types/fee").FeePlanResult>("/fees/generate-plan", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   inviteMember: (payload: TeamMemberInput) =>
     request<TeamMember>("/team", {
       method: "POST",

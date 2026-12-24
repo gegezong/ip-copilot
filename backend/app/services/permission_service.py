@@ -411,6 +411,9 @@ def required_feature(method: str, path: str) -> str | None:
         return ADMIN_ONLY
     if head == "deadlines":
         return "deadline_manage"
+    if head == "fees":
+        # 费用台账与缴费期限联动，写操作沿用「期限办理」权限
+        return "deadline_manage"
     if head in ("todos", "todo-tags", "reviews", "tasks"):
         return "todo_manage"
     return ADMIN_ONLY

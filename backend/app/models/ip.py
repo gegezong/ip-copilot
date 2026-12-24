@@ -115,6 +115,37 @@ class Deadline(Base):
     note: Mapped[str] = mapped_column(String(256), default="")
 
 
+class FeeRecord(Base):
+    """费用管理台账：每条记录关联案件并镜像为一条缴费期限，形成闭环。
+
+    - 费用管理新增/编辑/缴费/删除 → 同步生成/更新/完成/删除 `deadlines` 中的缴费期限；
+    - 在期限管理中办理缴费期限 → 反向同步本表的截止日、金额与缴费状态；
+    - `status` 仅落库「待缴费 / 已缴费」，已逾期由读取时按截止日实时推导，避免陈旧状态。
+    """
+
+    __tablename__ = "fee_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("ip_assets.id"), index=True)
+    deadline_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(128))
+    fee_type: Mapped[str] = mapped_column(String(32), default="专利年费", index=True)
+    patent_no: Mapped[str] = mapped_column(String(128), default="", index=True)
+    department: Mapped[str] = mapped_column(String(64), default="", index=True)
+    fee_year: Mapped[int] = mapped_column(Integer, index=True)
+    annuity_year: Mapped[int] = mapped_column(Integer, default=1)
+    due_on: Mapped[date] = mapped_column(Date, index=True)
+    original_amount: Mapped[float] = mapped_column(Float, default=0)
+    saved_amount: Mapped[float] = mapped_column(Float, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="待缴费", index=True)
+    paid_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    remark: Mapped[str] = mapped_column(String(256), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class Task(Base):
     """统一待办主表。
 

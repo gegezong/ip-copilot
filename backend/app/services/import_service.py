@@ -384,17 +384,20 @@ def _add_fee_deadline(session: Session, asset: IpAsset, fee_on: date, verified: 
     )
     if exists:
         return False
-    session.add(
-        Deadline(
-            asset_id=asset.id,
-            title=f"{fee_on.year} 年度年费缴纳",
-            kind="年费缴纳",
-            due_on=fee_on,
-            status="已完成" if fee_on < date.today() else "待处理",
-            verified=verified,
-            note="来源：Excel 缴费日期，需与代理机构核实",
-        )
+    deadline = Deadline(
+        asset_id=asset.id,
+        title=f"{fee_on.year} 年度年费缴纳",
+        kind="年费缴纳",
+        due_on=fee_on,
+        status="已完成" if fee_on < date.today() else "待处理",
+        verified=verified,
+        note="来源：Excel 缴费日期，需与代理机构核实",
     )
+    session.add(deadline)
+    session.flush()
+    from app.services import fee_service
+
+    fee_service.create_fee_from_deadline(session, deadline, asset)
     if fee_on >= date.today() and (asset.due_on is None or fee_on < asset.due_on):
         asset.due_on = fee_on
     return True

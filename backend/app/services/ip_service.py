@@ -1102,16 +1102,19 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
     session.flush()
     # 录入年费信息时自动建立一条年费缴纳期限，供概览/期限页提醒
     if payload.fee_due or payload.fee_amount or payload.fee_status:
-        session.add(
-            Deadline(
-                asset_id=asset.id,
-                title="年费缴纳",
-                kind="年费缴纳",
-                due_on=payload.fee_due or date.today(),
-                status=payload.fee_status or "待处理",
-                amount=payload.fee_amount or 0,
-            )
+        fee_deadline = Deadline(
+            asset_id=asset.id,
+            title="年费缴纳",
+            kind="年费缴纳",
+            due_on=payload.fee_due or date.today(),
+            status=payload.fee_status or "待处理",
+            amount=payload.fee_amount or 0,
         )
+        session.add(fee_deadline)
+        session.flush()
+        from app.services import fee_service
+
+        fee_service.create_fee_from_deadline(session, fee_deadline, asset)
     session.add(
         Activity(
             asset_id=asset.id,
@@ -1209,6 +1212,7 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
             .where(Deadline.asset_id == asset.id, Deadline.kind == "年费缴纳")
             .order_by(Deadline.due_on.desc())
         ).first()
+        created_fee_deadline = False
         if fee is None:
             fee = Deadline(
                 asset_id=asset.id,
@@ -1219,6 +1223,8 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
                 amount=payload.fee_amount or 0,
             )
             session.add(fee)
+            session.flush()
+            created_fee_deadline = True
         else:
             if payload.fee_due is not None:
                 fee.due_on = payload.fee_due
@@ -1226,6 +1232,12 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
                 fee.status = payload.fee_status
             if payload.fee_amount is not None:
                 fee.amount = payload.fee_amount
+        from app.services import fee_service
+
+        if created_fee_deadline:
+            fee_service.create_fee_from_deadline(session, fee, asset)
+        else:
+            fee_service.sync_fee_from_deadline(session, fee)
         changes.append("年费信息变更")
 
     if changes:
@@ -1785,12 +1797,16 @@ def delete_asset(session: Session, asset_id: int) -> bool:
         Activity,
         AssetTransition,
         Deadline,
+        FeeRecord,
         IpDocument,
         ReviewItem,
         Task,
     )
     from app.models.ai import Conversation
 
+    session.query(FeeRecord).filter(FeeRecord.asset_id == asset_id).delete(
+        synchronize_session=False
+    )
     session.query(AssetTransition).filter(AssetTransition.asset_id == asset_id).delete(
         synchronize_session=False
     )
@@ -2994,8 +3010,13 @@ def _mark_asset_rescheduled(asset: IpAsset) -> None:
     asset.overdue_handled_by = ""
 
 
-def create_deadline(session: Session, payload: DeadlineCreate) -> dict | None:
-    """新增期限：案件不存在返回 None；成功时同步案件的最近截止日期并记录活动。"""
+def create_deadline(
+    session: Session, payload: DeadlineCreate, *, sync_fee: bool = True
+) -> dict | None:
+    """新增期限：案件不存在返回 None；成功时同步案件的最近截止日期并记录活动。
+
+    sync_fee=False 供费用管理创建镜像期限时使用，避免双向同步递归。
+    """
     asset = session.get(IpAsset, payload.asset_id)
     if asset is None:
         return None
@@ -3020,6 +3041,10 @@ def create_deadline(session: Session, payload: DeadlineCreate) -> dict | None:
         )
     )
     session.flush()
+    if sync_fee and deadline.kind in FEE_DEADLINE_KINDS:
+        from app.services import fee_service
+
+        fee_service.create_fee_from_deadline(session, deadline, asset)
     todo_service.sync_case_todos(
         session,
         asset.id,
@@ -3037,7 +3062,7 @@ def create_deadline(session: Session, payload: DeadlineCreate) -> dict | None:
 
 
 def update_deadline(
-    session: Session, deadline_id: int, payload: DeadlineUpdate
+    session: Session, deadline_id: int, payload: DeadlineUpdate, *, sync_fee: bool = True
 ) -> dict | None:
     """编辑期限：同步案件的最近截止日、期限提醒待办与案件动态。"""
     deadline = session.get(Deadline, deadline_id)
@@ -3076,6 +3101,10 @@ def update_deadline(
 
     operator = (payload.operator or "").strip()[:64]
     session.flush()
+    if sync_fee:
+        from app.services import fee_service
+
+        fee_service.sync_fee_from_deadline(session, deadline)
 
     asset_due_changed = False
     if asset is not None:
@@ -3114,7 +3143,9 @@ def update_deadline(
     return _deadline_item(deadline, asset)
 
 
-def delete_deadline(session: Session, deadline_id: int, operator: str = "") -> bool | None:
+def delete_deadline(
+    session: Session, deadline_id: int, operator: str = "", *, sync_fee: bool = True
+) -> bool | None:
     """删除期限：关闭对应提醒待办，必要时重算案件最近截止日，并写入动态。"""
     deadline = session.get(Deadline, deadline_id)
     if deadline is None:
@@ -3126,6 +3157,10 @@ def delete_deadline(session: Session, deadline_id: int, operator: str = "") -> b
     info = f"{deadline.kind}：{deadline.title}（{old_due.isoformat()}）"
     old_asset_due = asset.due_on if asset else None
     todo_service.close_deadline_todos(session, deadline.id, operator=operator)
+    if sync_fee and deadline.kind in FEE_DEADLINE_KINDS:
+        from app.services import fee_service
+
+        fee_service.remove_fee_by_deadline(session, deadline.id)
     session.delete(deadline)
     session.flush()
 
@@ -3261,6 +3296,12 @@ def handle_deadline_overdue(
     elif action == "已处理":
         todo_service.close_deadline_todos(session, deadline.id, operator=operator)
 
+    # 缴费类期限的延期/标记已处理，需要反向同步费用台账，保持费用管理闭环一致
+    if action in ("延期", "已处理") and deadline.kind in FEE_DEADLINE_KINDS:
+        from app.services import fee_service
+
+        fee_service.sync_fee_from_deadline(session, deadline)
+
     if operator:
         detail_parts.append(f"操作人：{operator}")
     session.add(
@@ -3356,6 +3397,11 @@ def handle_deadline(
         todo_service.sync_deadline_warning(
             session, deadline, asset=asset, operator=operator
         )
+        # 缴费类期限办结/延期后反向同步费用台账
+        if deadline.kind in FEE_DEADLINE_KINDS:
+            from app.services import fee_service
+
+            fee_service.sync_fee_from_deadline(session, deadline)
 
     if operator:
         detail_parts.append(f"操作人：{operator}")

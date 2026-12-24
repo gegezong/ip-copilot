@@ -21,13 +21,15 @@ ALLOWED_OPS = {
 }
 NO_VALUE_OPS = {"empty", "not_empty"}
 ALLOWED_FIELDS = set(ip_service.VIEW_FILTER_FIELDS) | {"__wf_stage"} | {
-    # 产权费用管理页的本地字段（该页筛选在前端计算，同样走自然语言解析）
+    # 费用管理页的本地字段（该页筛选在前端计算，同样走自然语言解析）
     "date",
     "department",
     "status",
     "patent",
     "original",
     "saved",
+    "payable",
+    "fee_type",
     "year",
     "remark",
 }
@@ -48,6 +50,8 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "department": ("部门",),
     "patent": ("专利号", "项目名"),
     "saved": ("节约费用", "节省费用", "节约"),
+    "payable": ("实付", "实付金额", "应付", "应缴"),
+    "fee_type": ("费用类型", "费用项目类型"),
     "original": ("原价", "价格"),
     "year": ("年份", "年度"),
     "date": ("缴费日", "缴费日期"),

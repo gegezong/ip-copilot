@@ -9,6 +9,7 @@ from app.api.v1 import (
     collaboration,
     dashboard,
     deadlines,
+    fees,
     health,
     notify,
     reviews,
@@ -23,6 +24,7 @@ api_router.include_router(auth.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(assets.router)
 api_router.include_router(deadlines.router)
+api_router.include_router(fees.router)
 api_router.include_router(team.router)
 api_router.include_router(reviews.router)
 api_router.include_router(todos.router)
