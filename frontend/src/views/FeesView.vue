@@ -32,21 +32,27 @@
             <div class="summary-value green-value">¥{{ formatMoney(totalSaved) }}</div>
             <div class="summary-foot">
               <AppIcon name="chart" :size="14" />
-              <span :title="`较原价节省 ${savingRate}%`">省 {{ savingRate }}%</span>
+              <span :title="`较原价节省 ${savingRate}%`">较原价省 {{ savingRate }}%</span>
             </div>
           </article>
           <article class="summary-card">
             <div class="summary-label">{{ selectedYear }} 年缴费进度</div>
-            <div class="summary-value">{{ paidCount }}<span class="summary-unit">/{{ filteredRows.length }}</span></div>
-            <div class="progress-track"><span class="progress-fill" :style="{ width: progressRate + '%' }"></span></div>
-            <div class="summary-foot"><span>{{ progressRate }}% 已完成</span></div>
+            <div class="summary-value">{{ paidCount }}<span class="summary-unit">/ {{ filteredRows.length }} 笔</span></div>
+            <div class="summary-progress">
+              <div class="progress-track"><span class="progress-fill" :style="{ width: progressRate + '%' }"></span></div>
+              <div class="summary-foot">
+                <span class="status-dot" :class="{ 'is-ok': progressRate >= 100 }"></span>
+                <span v-if="filteredRows.length - paidCount > 0" :title="`${progressRate}% 已完成，${filteredRows.length - paidCount} 笔未缴`">{{ progressRate }}% 已完成 · {{ filteredRows.length - paidCount }} 笔未缴</span>
+                <span v-else :title="`全部 ${filteredRows.length} 笔已完成`">全部 {{ filteredRows.length }} 笔已完成</span>
+              </div>
+            </div>
           </article>
           <article class="summary-card">
             <div class="summary-label">持续管理的专利</div>
             <div class="summary-value">{{ patentCount }}<span class="summary-unit">件</span></div>
             <div class="summary-foot">
               <AppIcon name="refresh" :size="14" />
-              <span :title="`关联 ${assetCount} 件案件，新增与缴费会同步至期限管理`">已接入期限管理自动提醒</span>
+              <span :title="`关联 ${assetCount} 件案件，新增与缴费会同步至期限管理`">已同步期限管理提醒</span>
             </div>
           </article>
         </section>
@@ -1739,19 +1745,24 @@ onBeforeUnmount(() => {
 .fees-head { align-items: center; }
 .head-actions { display: flex; gap: 10px; }
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.summary-card { min-height: 128px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.summary-card { display: flex; flex-direction: column; min-width: 0; min-height: 136px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); transition: border-color .15s ease, box-shadow .15s ease; }
+.summary-card:hover { border-color: #d5dfd6; box-shadow: 0 4px 14px rgba(29, 33, 30, .05); }
 .summary-card-primary { border-color: #cfe2d5; background: linear-gradient(135deg, #f3faf5 0%, #fff 80%); }
-.summary-label { color: var(--muted-strong); font-size: var(--fs-xs); }
-.summary-value { margin-top: 10px; color: var(--ink); font-size: var(--fs-3xl); font-weight: 750; letter-spacing: -.5px; line-height: 1; font-variant-numeric: tabular-nums; }
+.summary-card-primary:hover { border-color: #bcd6c4; }
+.summary-label { overflow: hidden; color: var(--muted-strong); font-size: var(--fs-xs); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.summary-value { display: flex; align-items: baseline; gap: 6px; margin-top: 10px; color: var(--ink); font-size: var(--fs-3xl); font-weight: 700; letter-spacing: -.5px; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .green-value { color: var(--primary); }
-.summary-unit { margin-left: 4px; color: var(--muted-strong); font-size: var(--fs-sm); font-weight: 500; }
-.summary-foot { display: flex; align-items: center; gap: 6px; margin-top: 16px; color: var(--muted-strong); font-size: var(--fs-2xs); }
-.summary-foot > svg { flex: none; }
+.summary-unit { margin-left: 0; color: var(--muted-strong); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; }
+.summary-foot { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 14px; color: var(--muted-strong); font-size: var(--fs-2xs); line-height: 1.4; }
+.summary-foot > svg { flex: none; opacity: .85; }
 .summary-foot > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-dot { width: 7px; height: 7px; border-radius: 50%; background: #d99a45; flex: none; }
+.status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d99a45; }
 .status-dot.is-overdue { background: var(--red-ink); }
-.progress-track { height: 5px; margin-top: 18px; overflow: hidden; border-radius: 99px; background: #e8ece5; }
-.progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--primary); transition: width .3s ease; }
+.status-dot.is-ok { background: var(--primary); }
+.summary-progress { margin-top: auto; padding-top: 14px; }
+.summary-progress .summary-foot { margin-top: 0; padding-top: 9px; }
+.progress-track { height: 6px; overflow: hidden; border-radius: 99px; background: #e8ece5; }
+.progress-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2e5b45, #5b9073); transition: width .3s ease; }
 .analytics-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, .9fr); gap: 14px; }
 .chart-card { min-width: 0; padding: 18px 18px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 .chart-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
