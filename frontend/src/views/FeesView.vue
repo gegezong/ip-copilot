@@ -309,20 +309,36 @@
           <h2 class="card-title">专利年费迭代视图</h2>
           <p class="card-subtitle">以专利为单位查看各年度缴费记录与状态，及时发现连续缴费和金额变化。</p>
         </div>
-        <span class="tag tag-green">与缴费期限同步</span>
+        <div class="tl-head-meta">
+          <span class="tl-count">{{ patentTimelines.length }} 件专利 · {{ allRows.length }} 笔记录</span>
+          <span class="tag tag-green">与缴费期限同步</span>
+        </div>
       </div>
       <div class="timeline-list">
-        <article v-for="patent in visibleTimelines" :key="patent.key" class="timeline-item">
+        <article
+          v-for="patent in visibleTimelines"
+          :key="patent.key"
+          class="timeline-item"
+          :class="{ 'has-overdue': patent.years.some((y) => y.status === '已逾期') }"
+        >
           <div class="timeline-patent">
             <span class="patent-avatar"><AppIcon name="calendar" :size="17" /></span>
-            <div><strong>{{ patent.title }}</strong><span>{{ patent.number || patent.caseNo }} · {{ patent.department }}</span></div>
+            <div class="timeline-patent-text">
+              <strong :title="patent.title">{{ patent.title }}</strong>
+              <span :title="`${patent.number || patent.caseNo} · ${patent.department}`">{{ patent.number || patent.caseNo }} · {{ patent.department }}</span>
+            </div>
           </div>
-          <div class="year-track">
+          <div class="year-track" aria-label="年度缴费记录">
             <div
               v-for="item in patent.years"
               :key="item.id"
               class="year-node"
-              :class="{ current: item.year === selectedYear, done: item.status === '已缴费', overdue: item.status === '已逾期' }"
+              :class="{
+                current: item.year === selectedYear,
+                done: item.status === '已缴费',
+                overdue: item.status === '已逾期',
+                pending: item.status === '待缴费',
+              }"
               :title="`${item.year} 年度 · 第 ${item.annuity} 年 · ${item.status}`"
             >
               <span class="node-dot"></span>
@@ -1830,26 +1846,50 @@ onBeforeUnmount(() => {
 .footer-note > svg { flex: none; }
 
 .timeline-card { padding: 18px 18px 14px; }
-.timeline-card .card-head { margin-bottom: 12px; }
+.timeline-card .card-head { margin-bottom: 14px; }
+.tl-head-meta { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.tl-count { color: var(--muted-strong); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 .timeline-list { display: flex; flex-direction: column; gap: 8px; }
-.timeline-item { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 11px; background: var(--surface); }
-.timeline-patent { display: flex; flex: 0 0 260px; min-width: 0; align-items: center; gap: 9px; }
-.patent-avatar { display: grid; flex: none; width: 32px; height: 32px; border-radius: 9px; background: var(--primary-soft); color: var(--primary); place-items: center; }
-.timeline-patent strong { display: block; overflow: hidden; color: var(--ink); font-size: var(--fs-xs); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.timeline-patent > div > span { display: block; overflow: hidden; margin-top: 1px; color: var(--muted-strong); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
-.year-track { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.year-node { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted-strong); font-size: var(--fs-2xs); cursor: default; }
-.node-dot { width: 5px; height: 5px; border-radius: 50%; background: #c28a53; }
-.node-year { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.timeline-item {
+  display: grid;
+  grid-template-areas: "patent action" "track track";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.timeline-item:hover { border-color: #cfe2d5; background: #fbfdfb; box-shadow: 0 4px 14px rgba(46, 91, 69, .06); }
+.timeline-item.has-overdue { border-color: #f0d5d1; }
+.timeline-item.has-overdue:hover { border-color: #e6bdb7; }
+.timeline-patent { grid-area: patent; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.patent-avatar { display: grid; flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); place-items: center; }
+.timeline-patent-text { flex: 1; min-width: 0; }
+.timeline-patent strong { display: block; overflow: hidden; max-width: 100%; color: var(--ink); font-size: var(--fs-sm); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-patent-text span { display: block; overflow: hidden; margin-top: 2px; color: var(--muted-strong); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.year-track { grid-area: track; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding-left: 44px; }
+.year-node { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted-strong); font-size: var(--fs-2xs); line-height: 1.3; cursor: default; transition: border-color .15s ease, box-shadow .15s ease; }
+.node-dot { width: 6px; height: 6px; border-radius: 50%; background: #c28a53; }
+.node-year { color: var(--ink-2); font-weight: 700; font-variant-numeric: tabular-nums; }
+.node-status { font-weight: 600; }
 .year-node.done { border-color: #cfe2d5; background: var(--primary-soft); color: var(--primary); }
 .year-node.done .node-dot { background: var(--primary); }
+.year-node.done .node-year { color: var(--primary); }
+.year-node.pending { border-color: #ecdcbf; background: var(--amber); color: var(--amber-ink); }
+.year-node.pending .node-dot { background: var(--amber-ink); }
 .year-node.overdue { border-color: #ecc9c4; background: var(--red); color: var(--red-ink); }
 .year-node.overdue .node-dot { background: var(--red-ink); }
-.year-node.current { box-shadow: 0 0 0 2px rgba(46, 91, 69, .12); }
-.timeline-view-btn { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--primary); font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; transition: all .15s ease; }
-.timeline-view-btn:hover { border-color: var(--primary); background: var(--primary-soft); }
-.timeline-more { display: block; margin: 10px auto 0; padding: 5px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--primary); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
-.timeline-more:hover { background: var(--primary-soft); }
+.year-node.overdue .node-year { color: var(--red-ink); }
+.year-node.current { box-shadow: 0 0 0 2px rgba(46, 91, 69, .14); }
+.timeline-view-btn { grid-area: action; display: inline-flex; align-items: center; gap: 4px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--primary); font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; white-space: nowrap; transition: all .15s ease; }
+.timeline-view-btn svg { transition: transform .15s ease; }
+.timeline-view-btn:hover { border-color: var(--primary); background: var(--primary); color: #fff; }
+.timeline-view-btn:hover svg { transform: translateX(2px); }
+.timeline-more { display: block; margin: 12px auto 0; padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--primary); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; transition: all .15s ease; }
+.timeline-more:hover { border-color: #cfe2d5; background: var(--primary-soft); }
 .empty { padding: 24px 12px; color: var(--muted-strong); font-size: var(--fs-xs); text-align: center; }
 
 /* 弹窗表单 */
@@ -1905,8 +1945,8 @@ onBeforeUnmount(() => {
   .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .analytics-grid { grid-template-columns: 1fr; }
   .department-summary-card { grid-column: auto; }
-  .timeline-item { flex-direction: column; align-items: stretch; }
-  .timeline-patent { flex: none; }
+  .timeline-item { grid-template-columns: minmax(0, 1fr) auto; padding: 11px 12px; }
+  .year-track { padding-left: 44px; }
   .table-head { flex-direction: column; }
   .form-grid { grid-template-columns: 1fr; }
   .form-field.span-2 { grid-column: auto; }
