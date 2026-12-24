@@ -186,12 +186,13 @@
                     <span class="opt-index">{{ String(entry.index + 1).padStart(2, "0") }}</span>
                     <span
                       class="field-swatch"
-                      :class="entry.row.builtin ? 'swatch-builtin' : 'swatch-custom'"
-                      :title="entry.row.builtin ? '内置字段' : '自定义字段'"
+                      :class="columnSwatchClass(entry.row)"
+                      :title="entry.row.fixed ? '固定首列' : entry.row.builtin ? '内置字段' : '自定义字段'"
                     >
                       <AppIcon
                         :name="columnSwatchIcon(entry.row)"
-                        :size="12"
+                        :size="entry.row.fixed ? 14 : 12"
+                        :stroke-width="entry.row.fixed ? 2.1 : 1.7"
                       />
                     </span>
                     <el-input
@@ -246,10 +247,6 @@
                     >
                       <AppIcon name="trash" :size="13" />
                     </button>
-                    <span v-else-if="entry.row.fixed" class="column-fixed-hint" title="列表首列固定">
-                      <AppIcon name="lock" :size="11" />
-                      固定
-                    </span>
                   </div>
                   <div v-if="!group.entries.length" class="column-empty">
                     {{ columnSearch || columnFilter !== "all" ? "没有符合条件的字段" : "暂无字段" }}
@@ -1245,6 +1242,10 @@ function columnSwatchIcon(row: AssetColumn): string {
     return "text";
   }
   return row.fixed ? "lock" : "list";
+}
+function columnSwatchClass(row: AssetColumn): string {
+  if (row.fixed) return "swatch-fixed";
+  return row.builtin ? "swatch-builtin" : "swatch-custom";
 }
 function setColumnRows(columns: AssetColumn[]) {
   columnRows.value = columns.map((col) => ({ ...col }));
@@ -2451,15 +2452,11 @@ onBeforeUnmount(() => {
   color: var(--beige-ink);
 }
 
-.column-fixed-hint {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 5px;
-  color: var(--muted-strong);
-  font-size: var(--fs-2xs);
-  white-space: nowrap;
+/* 固定列用醒目的橙色锁标识，替代行尾文字标签，保证卡片右端对齐 */
+.field-swatch.swatch-fixed {
+  background: #ffe9c9;
+  color: #d96608;
+  box-shadow: inset 0 0 0 1px rgba(217, 102, 8, 0.22);
 }
 
 .icon-action.danger:hover:not(:disabled) {
