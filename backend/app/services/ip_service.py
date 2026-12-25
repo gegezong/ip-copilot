@@ -1143,6 +1143,7 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
     changes: list[str] = []
     field_labels = {
         "name": "案件名称",
+        "case_no": "案件编号",
         "ip_type": "专利类型",
         "company": "所属公司",
         "center": "所属中心",
@@ -1158,6 +1159,18 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
         "template_id": "流程模板",
         "legal_status": "法律状态",
     }
+
+    # 案件编号可人工修正，但必须非空且不能与其他案件重复
+    if payload.case_no is not None:
+        new_case_no = payload.case_no.strip()
+        if not new_case_no:
+            raise ValueError("案件编号不能为空")
+        duplicate = session.scalar(
+            select(IpAsset.id).where(IpAsset.case_no == new_case_no, IpAsset.id != asset_id).limit(1)
+        )
+        if duplicate is not None:
+            raise ValueError(f"案件编号「{new_case_no}」已被其他案件使用")
+        payload.case_no = new_case_no
 
     # 法律状态可独立修改，但值需在字典中（与阶段解耦）
     if payload.legal_status is not None:

@@ -87,6 +87,17 @@
           >
             <AppIcon class="more-icon" name="filter" :size="15" />
           </button>
+          <button
+            class="filter-refresh"
+            :class="{ spinning: refreshing }"
+            type="button"
+            title="刷新并恢复默认排序"
+            aria-label="刷新并恢复默认排序"
+            :disabled="refreshing"
+            @click="refreshList"
+          >
+            <AppIcon name="refresh" :size="15" />
+          </button>
 
           <div class="filter-tail">
             <button
@@ -809,7 +820,7 @@ const ASSET_GROUP_FIELDS = [
   { value: "agency", label: "代理公司" },
 ];
 const ASSET_SORT_FIELDS: SortFieldDef[] = [
-  { value: "case_no", label: "专利号", kind: "text" },
+  { value: "case_no", label: "案件编号", kind: "text" },
   { value: "name", label: "知识产权名称", kind: "text" },
   { value: "filed_on", label: "申请日期", kind: "date" },
   { value: "granted_on", label: "授权日期", kind: "date" },
@@ -846,7 +857,7 @@ const assetFilterOptions = computed<Record<string, string[]>>(() => ({
 /** 工具条「搜索」支持的字段范围（与流程管理同款交互，字段适配专利案件列表） */
 const ASSET_SEARCH_FIELDS = [
   { value: "name", label: "案件名称", icon: "text" },
-  { value: "case_no", label: "专利号", icon: "hash" },
+  { value: "case_no", label: "案件编号", icon: "hash" },
   { value: "stage", label: "案件阶段", icon: "list" },
   { value: "legal_status", label: "法律状态", icon: "checkbox" },
   { value: "owner", label: "负责人", icon: "user" },
@@ -1486,6 +1497,21 @@ async function load() {
 function search() {
   page.value = 1;
   load();
+}
+
+// 刷新：重新拉取列表，并清除本地保存的自定义排序，回到默认（申请日期倒序）
+const refreshing = ref(false);
+function refreshList() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  if (sortRules.value.length) {
+    // 清空排序规则会触发 watch：写回 localStorage、回到第一页并重新查询
+    sortRules.value = [];
+  } else {
+    page.value = 1;
+    void load();
+  }
+  window.setTimeout(() => (refreshing.value = false), 600);
 }
 
 function reset() {
@@ -2231,6 +2257,42 @@ watch(
 
 .filter-more.is-active {
   color: var(--primary);
+}
+
+/* 刷新并恢复默认排序：与「更多筛选」同尺寸的小循环圈按钮 */
+.filter-refresh {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: var(--control-h);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.filter-refresh:hover {
+  background: var(--surface-soft, #f1f2ed);
+  color: var(--primary);
+}
+
+.filter-refresh:disabled {
+  cursor: default;
+}
+
+.filter-refresh.spinning svg {
+  animation: refresh-spin 0.6s ease;
+}
+
+@keyframes refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* 第二行高级筛选：默认折叠，点击「更多筛选」展开；重置按钮固定在行尾 */

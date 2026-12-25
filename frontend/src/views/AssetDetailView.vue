@@ -21,8 +21,10 @@
         <div>
           <h1 class="page-title">{{ asset.name }}</h1>
           <p class="page-subtitle">
-            <span class="mono">{{ asset.case_no }}</span>
-            <span class="dot-sep">/</span>
+            <template v-if="session.canCaseField('case_no')">
+              <span class="mono">{{ asset.case_no }}</span>
+              <span class="dot-sep">/</span>
+            </template>
             {{ asset.ip_type }}
           </p>
         </div>
@@ -691,7 +693,7 @@
             <template v-if="!editing">
               <!-- 顶部要点条：编号 / 阶段 / 法律状态 -->
               <div class="case-banner">
-                <div class="banner-cell">
+                <div v-if="session.canCaseField('case_no')" class="banner-cell">
                   <span class="banner-label">案件编号</span>
                   <span class="banner-no">{{ asset.case_no }}</span>
                 </div>
@@ -903,6 +905,17 @@
                 <div class="edit-field">
                   <label>案件名称 *</label>
                   <el-input v-model="editForm.name" maxlength="200" />
+                </div>
+                <div
+                  v-if="session.canCaseField('case_no') && !session.isCaseFieldMasked('case_no')"
+                  class="edit-field"
+                >
+                  <label>案件编号</label>
+                  <el-input
+                    v-model="editForm.case_no"
+                    maxlength="64"
+                    placeholder="内部案卷号，例如 DY-002"
+                  />
                 </div>
                 <div class="edit-field">
                   <label>专利类型</label>
@@ -2219,6 +2232,7 @@ function onKeydown(event: KeyboardEvent) {
 
 const editForm = reactive({
   name: "",
+  case_no: "",
   ip_type: "",
   company: "",
   center: "",
@@ -2346,6 +2360,7 @@ async function load(silent = false) {
     // 同步到编辑表单（阶段不在此维护；法律状态已解耦，可在此直接修改）
     Object.assign(editForm, {
       name: data.name,
+      case_no: data.case_no,
       ip_type: data.ip_type,
       company: data.company,
       center: data.center,
@@ -2428,6 +2443,12 @@ async function saveAll() {
     ElMessage.warning("案件名称不能为空");
     return;
   }
+  // 字段被隐藏或脱敏时不可编辑，且不能把脱敏值写回数据库
+  const caseNoEditable = session.canCaseField("case_no") && !session.isCaseFieldMasked("case_no");
+  if (caseNoEditable && !editForm.case_no.trim()) {
+    ElMessage.warning("案件编号不能为空");
+    return;
+  }
   const children = centersOf(editForm.company);
   if (children.length && !children.includes(editForm.center)) {
     ElMessage.warning(`${editForm.company} 必须选择二级公司（申请中心）`);
@@ -2435,7 +2456,9 @@ async function saveAll() {
   }
   saving.value = true;
   try {
-    await api.updateAsset(asset.value.id, { ...editForm });
+    const payload: Record<string, unknown> = { ...editForm };
+    if (!caseNoEditable) delete payload.case_no;
+    await api.updateAsset(asset.value.id, payload);
     ElMessage.success("案件信息已更新");
     editing.value = false;
     await load();

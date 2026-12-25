@@ -34,6 +34,8 @@ class AssetCreate(BaseModel):
 
 class AssetUpdate(BaseModel):
     name: str | None = None
+    # 案件编号（内部案卷号）：导入数据常见 DL-/DY- 前缀，新建案件自动生成 PAT-年份-序号
+    case_no: str | None = None
     ip_type: str | None = None
     company: str | None = None
     center: str | None = None
