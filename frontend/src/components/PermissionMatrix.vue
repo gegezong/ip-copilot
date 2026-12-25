@@ -17,9 +17,9 @@
         </button>
       </div>
       <div v-if="!disabled" class="matrix-quick">
-        <button class="link-btn" type="button" @click="toggleAll(true)">全选</button>
+        <button class="matrix-quick-btn" type="button" @click="toggleAll(true)">全选</button>
         <span class="sep">·</span>
-        <button class="link-btn" type="button" @click="toggleAll(false)">清空</button>
+        <button class="matrix-quick-btn" type="button" @click="toggleAll(false)">清空</button>
       </div>
     </div>
 
@@ -47,7 +47,7 @@
               />
               <span class="option-body">
                 <span class="option-title">{{ item.label }}</span>
-                <span class="option-desc">{{ item.desc }}</span>
+                <span class="option-desc" :title="item.desc">{{ item.desc }}</span>
               </span>
             </label>
           </div>
@@ -80,7 +80,7 @@
               />
               <span class="option-body">
                 <span class="option-title">{{ item.label }}</span>
-                <span class="option-desc">{{ item.desc }}</span>
+                <span class="option-desc" :title="item.desc">{{ item.desc }}</span>
               </span>
             </label>
           </div>
@@ -124,36 +124,36 @@
               class="matrix-option field-option"
               :class="{ checked: modelValue.case_fields.includes(item.key), locked: disabled }"
             >
-              <label class="field-main">
-                <input
-                  type="checkbox"
-                  :checked="modelValue.case_fields.includes(item.key)"
-                  :disabled="disabled || item.always"
-                  @change="toggle('case_fields', item.key)"
-                />
-                <span class="option-body">
+              <div class="field-top">
+                <label class="field-main">
+                  <input
+                    type="checkbox"
+                    :checked="modelValue.case_fields.includes(item.key)"
+                    :disabled="disabled || item.always"
+                    @change="toggle('case_fields', item.key)"
+                  />
                   <span class="option-title">
                     {{ item.label }}
                     <span v-if="item.always" class="field-always">必选</span>
                     <span v-else-if="item.sensitive" class="field-sensitive">敏感</span>
                   </span>
-                  <span class="option-desc">{{ item.desc }}</span>
-                </span>
-              </label>
-              <label
-                v-if="item.sensitive && !item.always"
-                class="mask-toggle"
-                :class="{ active: modelValue.case_masked_fields.includes(item.key), disabled: disabled || !modelValue.case_fields.includes(item.key) }"
-                :title="modelValue.case_fields.includes(item.key) ? '仅展示部分内容' : '请先开放该字段'"
-              >
-                <input
-                  type="checkbox"
-                  :checked="modelValue.case_masked_fields.includes(item.key)"
-                  :disabled="disabled || !modelValue.case_fields.includes(item.key)"
-                  @change="toggle('case_masked_fields', item.key)"
-                />
-                脱敏
-              </label>
+                </label>
+                <label
+                  v-if="item.sensitive && !item.always"
+                  class="mask-toggle"
+                  :class="{ active: modelValue.case_masked_fields.includes(item.key), disabled: disabled || !modelValue.case_fields.includes(item.key) }"
+                  :title="modelValue.case_fields.includes(item.key) ? '仅展示部分内容' : '请先开放该字段'"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="modelValue.case_masked_fields.includes(item.key)"
+                    :disabled="disabled || !modelValue.case_fields.includes(item.key)"
+                    @change="toggle('case_masked_fields', item.key)"
+                  />
+                  脱敏
+                </label>
+              </div>
+              <span class="option-desc" :title="item.desc">{{ item.desc }}</span>
             </div>
           </div>
         </div>
@@ -313,9 +313,31 @@ function toggleAll(selected: boolean) {
 .matrix-quick {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   font-size: var(--fs-xs);
   color: var(--muted);
+}
+
+.matrix-quick-btn {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--primary);
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.matrix-quick-btn:hover {
+  border-color: #dce9de;
+  background: var(--primary-soft);
+}
+
+.matrix-quick .sep {
+  color: #c9cdc4;
+  user-select: none;
 }
 
 .matrix-body {
@@ -359,17 +381,19 @@ function toggleAll(selected: boolean) {
 
 .matrix-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
   gap: 8px;
 }
 
 .matrix-option {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
+  gap: 8px;
+  min-height: 62px;
+  box-sizing: border-box;
+  padding: 10px 11px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
@@ -381,7 +405,7 @@ function toggleAll(selected: boolean) {
 
 .matrix-option.checked {
   border-color: #b8d0be;
-  background: #f4f9f4;
+  background: #fcfdfb;
 }
 
 .matrix-option.locked {
@@ -390,7 +414,7 @@ function toggleAll(selected: boolean) {
 }
 
 .matrix-option input[type="checkbox"] {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   accent-color: var(--primary);
   width: 14px;
   height: 14px;
@@ -408,27 +432,44 @@ function toggleAll(selected: boolean) {
   color: var(--ink);
   font-size: var(--fs-sm);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .option-desc {
   color: var(--muted);
   font-size: var(--fs-2xs);
-  line-height: 1.45;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .field-option {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 6px;
   cursor: default;
 }
 
-.field-main {
+.field-top {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
   cursor: pointer;
-  width: 100%;
+}
+
+.field-main input[type="checkbox"] {
+  margin: 0;
 }
 
 .field-always,
@@ -454,22 +495,29 @@ function toggleAll(selected: boolean) {
 .mask-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  align-self: flex-start;
-  margin-left: 23px;
-  padding: 3px 9px;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 2px 7px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
+  background: var(--surface);
   color: var(--muted-strong);
   font-size: var(--fs-2xs);
+  line-height: 1.3;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .mask-toggle input {
   accent-color: var(--amber-ink);
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   margin: 0;
+}
+
+.mask-toggle:hover:not(.disabled) {
+  border-color: #e7c08b;
 }
 
 .mask-toggle.active {
@@ -508,7 +556,7 @@ function toggleAll(selected: boolean) {
   font-size: var(--fs-2xs);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 640px) {
   .matrix-grid {
     grid-template-columns: 1fr;
   }
