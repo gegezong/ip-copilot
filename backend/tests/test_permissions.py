@@ -1,4 +1,4 @@
-"""功能权限：管理员 / 操作员 / 只读用户三层角色、默认与个性化配置及写操作鉴权。"""
+"""细粒度权限：三种账户类型 + 页面 / 功能 / 案件字段三维策略与读写鉴权。"""
 
 import hashlib
 from datetime import timedelta
@@ -104,7 +104,7 @@ def test_custom_permissions_override_and_reset(client: TestClient) -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["mode"] == "custom"
-    assert body["custom"] == ["asset_edit", "todo_manage"]
+    assert body["custom"]["features"] == ["asset_edit", "todo_manage"]
     assert body["effective"] == ["asset_edit", "todo_manage"]
 
     _switch_to(client, token)
@@ -178,23 +178,37 @@ def test_viewer_is_strictly_read_only(client: TestClient) -> None:
         == "asset_export"
     )
 
-    # 管理员不能给只读用户配置业务功能
+    # 管理员可以给只读用户单独指定页面与字段限制，但写功能仍被账户类型封顶
     _switch_to(client, "pytest-admin-token")
     resp = client.put(
         f"/api/v1/team/{viewer_id}/permissions",
-        json={"mode": "custom", "features": ["asset_create"]},
+        json={
+            "mode": "custom",
+            "policy": {
+                "features": ["asset_create"],
+                "pages": ["dashboard", "assets"],
+                "case_fields": ["name", "case_no"],
+                "case_masked_fields": ["case_no"],
+                "case_list_limit": 10,
+            },
+        },
     )
-    assert resp.status_code == 400
-    assert "只读用户" in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["policy"]["features"] == permission_service.VIEWER_PERMISSIONS
+    assert resp.json()["policy"]["pages"] == ["dashboard", "assets"]
+    _switch_to(client, token)
+    assert client.get("/api/v1/auth/me").json()["pages"] == ["dashboard", "assets"]
+    assert client.get("/api/v1/fees").status_code == 403
+    assert client.post("/api/v1/assets", json={"name": "只读越权"}).status_code == 403
 
     # 调整为操作员后自动继承操作员默认配置并可执行业务写操作
+    _switch_to(client, "pytest-admin-token")
     resp = client.put(
         f"/api/v1/team/{viewer_id}",
         json={
             "name": "只读用户甲",
             "email": "",
             "system_role": "operator",
-            "roles": [],
             "active": True,
         },
     )
@@ -246,7 +260,7 @@ def test_admin_only_endpoints_and_admin_member_immutable(client: TestClient) -> 
         json={"mode": "custom", "features": []},
     )
     assert resp.status_code == 400
-    assert "管理员固定拥有全部功能" in resp.json()["detail"]
+    assert "管理员固定拥有全部权限" in resp.json()["detail"]
     me = client.get("/api/v1/auth/me").json()
     assert me["is_admin"] is True
     assert me["permission_mode"] == "admin"
@@ -282,3 +296,119 @@ def test_required_feature_mapping() -> None:
     assert permission_service.denied_message("asset_edit", "operator") == "当前账号未开放「编辑案件」功能，请联系管理员配置"
     assert permission_service.denied_message("asset_edit", "viewer") == "只读用户仅可查看和导出数据，不能执行该操作"
     assert permission_service.denied_message(permission_service.ADMIN_ONLY, "operator") == "该操作仅管理员可执行"
+
+
+def test_three_account_types_catalog(client: TestClient) -> None:
+    team = client.get("/api/v1/team").json()
+    assert [item["key"] for item in team["permission_account_types"]] == [
+        "admin", "operator", "viewer"
+    ]
+    assert "roles" not in team
+    assert all("roles" not in m for m in team["members"])
+    assert len(team["permission_page_catalog"]) >= 10
+    assert len(team["permission_case_field_catalog"]) >= 20
+    assert team["permission_viewer_default_policy"]["features"] == ["asset_export"]
+    assert "team" not in team["permission_viewer_default_policy"]["pages"]
+
+    # 不允许把可访问页面清空为 0，避免成员登录后无可用入口
+    resp = client.put(
+        "/api/v1/team/permission-defaults",
+        json={"pages": []},
+    )
+    assert resp.status_code == 400
+    assert "至少保留一个可访问页面" in resp.json()["detail"]
+
+
+def test_granular_page_feature_and_case_field_policy(client: TestClient) -> None:
+    """管理员可为指定成员分别指定页面、功能、案件字段可见性、脱敏与列表条数。"""
+    _switch_to(client, "pytest-admin-token")
+    created = client.post(
+        "/api/v1/assets",
+        json={
+            "name": "细粒度权限测试案件",
+            "case_no": "DL-2026-0001",
+            "owner": "陈思远",
+            "note": "内部机密备注",
+            "application_no": "202610123456.7",
+        },
+    )
+    assert created.status_code == 201
+    asset_id = created.json()["id"]
+
+    operator_id, token = _make_member("operator_granular", display_name="细粒度操作员")
+    resp = client.put(
+        f"/api/v1/team/{operator_id}/permissions",
+        json={
+            "mode": "custom",
+            "policy": {
+                "pages": ["dashboard", "assets", "deadlines"],
+                "features": ["asset_export", "deadline_manage"],
+                "case_fields": ["name", "case_no", "owner", "fee_amount", "application_no"],
+                "case_masked_fields": ["owner", "fee_amount", "application_no"],
+                "case_list_limit": 10,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    policy = resp.json()["policy"]
+    assert policy["pages"] == ["dashboard", "assets", "deadlines"]
+    assert policy["case_list_limit"] == 10
+
+    _switch_to(client, token)
+    me = client.get("/api/v1/auth/me").json()
+    assert me["pages"] == ["dashboard", "assets", "deadlines"]
+    assert me["case_fields"] == ["name", "case_no", "owner", "fee_amount", "application_no"]
+    assert me["case_list_limit"] == 10
+
+    # 页面级拦截：未开放的页面 GET 返回 403 并给出页面名称
+    resp = client.get("/api/v1/fees")
+    assert resp.status_code == 403
+    assert "费用管理" in resp.json()["detail"]
+    assert client.get("/api/v1/todos").status_code == 403
+    assert client.get("/api/v1/activities").status_code == 403
+    assert client.get("/api/v1/assets").status_code == 200
+    assert client.get("/api/v1/deadlines").status_code == 200
+
+    # 功能级拦截：未开放编辑案件
+    assert client.patch(f"/api/v1/assets/{asset_id}", json={"name": "无权修改"}).status_code == 403
+
+    # 字段级可见性与内容脱敏
+    listed = client.get("/api/v1/assets").json()
+    assert listed["case_list_limit"] == 10
+    assert listed["total"] <= 10
+    item = next(i for i in listed["items"] if i["id"] == asset_id)
+    assert item["name"] == "细粒度权限测试案件"
+    assert "note" not in item
+    assert "agency" not in item
+    assert item["owner"] == "陈**"
+    assert item["application_no"].startswith("20") and "****" in item["application_no"]
+
+    detail = client.get(f"/api/v1/assets/{asset_id}").json()
+    assert "note" not in detail
+    assert detail["owner"] == "陈**"
+    # 导出字段同样受可见字段限制
+    export_resp = client.post(
+        "/api/v1/assets/export-selection",
+        json={"ids": [asset_id], "fields": ["name", "note", "owner", "case_no"]},
+    )
+    assert export_resp.status_code == 200
+    import io
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(export_resp.content))
+    headers = [cell.value for cell in wb.active[1]]
+    assert "备注" not in headers
+    assert "专利名称" in headers
+
+
+def test_required_page_mapping_and_masking() -> None:
+    assert permission_service.required_page("GET", "/api/v1/assets") == "assets"
+    assert permission_service.required_page("GET", "/api/v1/assets/12/transitions") == "asset_flow"
+    assert permission_service.required_page("GET", "/api/v1/todos") == "todos"
+    assert permission_service.required_page("GET", "/api/v1/notify/channels") == "settings"
+    assert permission_service.required_page("GET", "/api/v1/notify/policy") == "settings"
+    assert permission_service.required_page("GET", "/api/v1/auth/me") is None
+    assert permission_service.required_page("POST", "/api/v1/assets") is None
+    assert permission_service.mask_case_value("fee_amount", 1200) == "***"
+    assert permission_service.mask_case_value("owner", "陈思远") == "陈**"
+    assert permission_service.mask_case_value("case_no", "DL-2026-0001") == "DL****01"
+    assert permission_service.denied_message(page="fees") == "当前账号未开放「费用管理」页面访问权限，请联系管理员配置"

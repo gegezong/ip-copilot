@@ -361,18 +361,40 @@ export interface ActivityFeed {
   categories: { name: ActivityCategory; count: number }[];
 }
 
-export type SystemRole = "admin" | "auditor" | "operator" | "viewer";
+export type AccountType = "admin" | "operator" | "viewer";
 
 export type PermissionMode = "admin" | "viewer" | "default" | "custom";
 
-export interface FeaturePermission {
+export interface CatalogItem {
   key: string;
   label: string;
   group: string;
   desc: string;
+  sensitive?: boolean;
+  mask?: string;
+  always?: boolean;
 }
 
-export interface PermissionTemplate {
+export interface AccountTypeOption {
+  key: AccountType;
+  label: string;
+  desc: string;
+}
+
+export interface LimitOption {
+  value: number;
+  label: string;
+}
+
+export interface PermissionPolicy {
+  pages: string[];
+  features: string[];
+  case_fields: string[];
+  case_masked_fields: string[];
+  case_list_limit: number;
+}
+
+export interface PermissionTemplate extends PermissionPolicy {
   id: string;
   name: string;
   desc: string;
@@ -397,15 +419,16 @@ export interface TeamMember {
   username: string;
   name: string;
   email: string;
-  system_role: SystemRole;
+  system_role: AccountType;
+  account_type: AccountType;
   role: string;
-  roles: string[];
   active: boolean;
   workload: number;
   last_active: string | null;
   permission_mode: PermissionMode;
-  permissions_custom: string[] | null;
+  permissions_custom: PermissionPolicy | string[] | null;
   permissions_effective: string[];
+  permission_policy: PermissionPolicy;
   must_change_password: boolean;
   last_login_at: string | null;
   last_login_ip: string;
@@ -437,40 +460,22 @@ export interface MemberHandoverResult {
   disabled: boolean;
 }
 
-export interface BusinessRoleMember {
-  member_id: number;
-  name: string;
-  company: string;
-  department: string;
-  function: string;
-}
-
-export interface BusinessRoleMemberInput {
-  name: string;
-  company?: string;
-  department?: string;
-  function?: string;
-}
-
-export interface BusinessRole {
-  id: number;
-  name: string;
-  desc: string;
-  kind: "internal" | "external";
-  active: boolean;
-  builtin: boolean;
-  member_count: number;
-  members?: BusinessRoleMember[];
-}
-
 export interface TeamPayload {
   metrics: Metric[];
   members: TeamMember[];
-  roles: BusinessRole[];
   distribution: { name: string; count: number }[];
   policy: { admins: string[]; current_operator: string };
-  permission_feature_catalog: FeaturePermission[];
+  permission_account_types: AccountTypeOption[];
+  permission_page_catalog: CatalogItem[];
+  permission_feature_catalog: CatalogItem[];
+  permission_case_field_catalog: CatalogItem[];
+  permission_limit_options: LimitOption[];
   permission_defaults: string[];
+  permission_default_pages: string[];
+  permission_default_case_fields: string[];
+  permission_default_masked_fields: string[];
+  permission_default_list_limit: number;
+  permission_viewer_default_policy: PermissionPolicy;
   permission_templates: PermissionTemplate[];
 }
 
@@ -559,8 +564,7 @@ export interface TeamMemberInput {
   email: string;
   dingtalk_mobile?: string;
   role?: string;
-  system_role: SystemRole;
-  roles: string[];
+  system_role: AccountType;
 }
 
 export type TransitionAction =

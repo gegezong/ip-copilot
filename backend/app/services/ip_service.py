@@ -10,8 +10,6 @@ from app.models.auth import User, UserSession
 from app.models.ip import (
     Activity,
     AssetTransition,
-    BusinessRole,
-    BusinessRoleMember,
     CommunicationLog,
     Deadline,
     IpAsset,
@@ -26,8 +24,6 @@ from app.schemas.ip import (
     AssetCreate,
     AssetUpdate,
     BatchTransitionCreate,
-    BusinessRoleCreate,
-    BusinessRoleUpdate,
     DeadlineCreate,
     DeadlineHandle,
     DeadlineOverdueHandle,
@@ -259,23 +255,13 @@ def _valid_option(value: str | None) -> bool:
 
 
 def _owner_options(session: Session) -> list[str]:
-    """负责人候选取并集：业务角色「案件负责人」的独立业务人员 + 历史案件 owner 去重。
-
-    业务角色的独立人员表是唯一真相源；历史 owner 字段 DISTINCT 做兜底兼容。
-    """
+    """负责人候选取并集：启用成员姓名 + 历史案件 owner 去重。"""
     names: set[str] = set()
-    ensure_business_roles(session)
-    owner_role = session.scalar(
-        select(BusinessRole).where(BusinessRole.name == OWNER_ROLE_NAME)
-    )
-    if owner_role is not None:
-        for member in session.scalars(
-            select(BusinessRoleMember).where(
-                BusinessRoleMember.role_id == owner_role.id
-            )
-        ).all():
-            if _valid_option(member.name):
-                names.add(member.name)
+    for (name,) in session.execute(
+        select(User.display_name).where(User.active.is_(True))
+    ).all():
+        if _valid_option(name):
+            names.add(name)
     for (name,) in session.execute(
         select(IpAsset.owner)
         .distinct()
@@ -2569,75 +2555,9 @@ def deadline_page(session: Session, scope: str = "all", category: str | None = N
     }
 
 
-BUILTIN_ROLES = (
-    ("案件负责人", "统筹案件进度与对外对接", "internal"),
-    ("专利代理师", "撰写申请材料，跟进案件进度", "internal"),
-    ("审核专员", "复核文件质量，记录审核意见", "internal"),
-    ("流程专员", "推进流程节点与官方递交", "internal"),
-    ("文档专员", "维护材料与归档记录", "internal"),
-    ("发明人", "提供技术方案，配合交底确认", "external"),
-    ("代理工作人员", "代理机构对接与手续办理", "external"),
-)
-OWNER_ROLE_NAME = "案件负责人"
-
-
-def ensure_business_roles(session: Session) -> None:
-    """首次访问时补齐内置角色字典，避免依赖重置数据库。"""
-    existing = set(session.scalars(select(BusinessRole.name)).all())
-    added = False
-    for name, desc, kind in BUILTIN_ROLES:
-        if name not in existing:
-            session.add(
-                BusinessRole(name=name, desc=desc, kind=kind, active=True, builtin=True)
-            )
-            added = True
-    if added:
-        session.commit()
-
-
-def role_dict(session: Session) -> list[dict]:
-    ensure_business_roles(session)
-    roles = session.scalars(select(BusinessRole).order_by(BusinessRole.id.asc())).all()
-    member_rows = session.scalars(
-        select(BusinessRoleMember).order_by(BusinessRoleMember.id.asc())
-    ).all()
-    member_by_role: dict[int, list[dict]] = {}
-    for member in member_rows:
-        member_by_role.setdefault(member.role_id, []).append(
-            {
-                "member_id": member.id,
-                "name": member.name,
-                "company": member.company,
-                "department": member.department,
-                "function": member.function,
-            }
-        )
-    return [
-        {
-            "id": role.id,
-            "name": role.name,
-            "desc": role.desc,
-            "kind": role.kind,
-            "active": role.active,
-            "builtin": role.builtin,
-            "member_count": len(member_by_role.get(role.id, [])),
-            "members": member_by_role.get(role.id, []),
-        }
-        for role in roles
-    ]
-
-
-def _split_names(raw: str) -> list[str]:
-    return [item.strip() for item in re.split(r"[,，、]", raw or "") if item.strip()]
-
-
 def _user_role_label(role: str) -> str:
-    if role == "admin":
-        return "admin"
-    if role == "operator":
-        return "operator"
-    if role == "auditor":
-        return "auditor"
+    if role in ("admin", "operator", "viewer"):
+        return role
     return "viewer"
 
 
@@ -2645,22 +2565,22 @@ def _member_dict(session: Session, user: User, workload: dict[str, int]) -> dict
     """成员信息统一以登录账号（users 表）为真实来源。"""
     from app.services import auth_service, permission_service
 
-    roles = _split_names(user.business_roles)
     perm = permission_service.user_permission_payload(session, user)
     return {
         "id": user.id,
         "username": user.username,
         "name": user.display_name,
         "email": user.email,
+        "account_type": _user_role_label(user.role),
         "system_role": _user_role_label(user.role),
-        "role": user.job_title or (roles[0] if roles else ""),
-        "roles": roles,
+        "role": user.job_title or "",
         "active": user.active,
         "workload": workload.get(user.display_name, 0),
         "last_active": None,
         "permission_mode": perm["mode"],
         "permissions_custom": perm["custom"],
         "permissions_effective": perm["effective"],
+        "permission_policy": perm["policy"],
         "must_change_password": bool(getattr(user, "must_change_password", False)),
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
         "last_login_ip": getattr(user, "last_login_ip", "") or "",
@@ -2693,7 +2613,6 @@ def team_page(session: Session, request=None) -> dict:
     这样人员管理页顶部、设置页提示等位置看到的操作员与实际执行操作的人是同一人。
     """
     today = date.today()
-    roles = role_dict(session)
     members = session.scalars(
         select(User).order_by(User.active.desc(), User.id.asc())
     ).all()
@@ -2738,12 +2657,11 @@ def team_page(session: Session, request=None) -> dict:
                 "value": sum(1 for m in members if m.active),
                 "hint": "可登录并操作系统",
             },
-            {"label": "业务角色", "value": len(roles), "hint": "内部岗位与外部对接"},
+            {"label": "操作员", "value": sum(1 for m in members if m.active and m.role == "operator"), "hint": "按策略开展业务"},
             {"label": "管理员", "value": len(admins), "hint": "可变更流程与权限"},
             {"label": "进行中案件", "value": total_active, "hint": "按负责人统计"},
         ],
         "members": payloads,
-        "roles": roles,
         "distribution": [
             {"name": item["name"], "count": item["workload"]}
             for item in sorted(
@@ -2754,8 +2672,17 @@ def team_page(session: Session, request=None) -> dict:
             "admins": admins,
             "current_operator": policy.get("current_operator", ""),
         },
+        "permission_account_types": permission_service.ACCOUNT_TYPES,
+        "permission_page_catalog": permission_service.PAGES,
         "permission_feature_catalog": permission_service.FEATURES,
+        "permission_case_field_catalog": permission_service.CASE_FIELDS,
+        "permission_limit_options": permission_service.CASE_LIST_LIMIT_OPTIONS,
         "permission_defaults": permission_service.get_default_permissions(session),
+        "permission_default_pages": permission_service.get_default_pages(session),
+        "permission_default_case_fields": permission_service.get_default_case_fields(session),
+        "permission_default_masked_fields": permission_service.get_default_masked_fields(session),
+        "permission_default_list_limit": permission_service.get_default_list_limit(session),
+        "permission_viewer_default_policy": permission_service.get_default_policy(session, "viewer"),
         "permission_templates": permission_service.get_templates(session),
     }
 
@@ -3416,23 +3343,6 @@ def handle_deadline(
     return _deadline_item(deadline, asset)
 
 
-def _validate_role_names(session: Session, names: list[str]) -> list[str]:
-    cleaned = list(
-        dict.fromkeys(item.strip() for item in names if item and item.strip())
-    )
-    if not cleaned:
-        return []
-    enabled = set(
-        session.scalars(
-            select(BusinessRole.name).where(BusinessRole.active.is_(True))
-        ).all()
-    )
-    unknown = [name for name in cleaned if name not in enabled]
-    if unknown:
-        raise ValueError(f"业务角色不存在或已停用：{'、'.join(unknown)}")
-    return cleaned[:8]
-
-
 def _sync_admin_policy(session: Session) -> None:
     """管理员名单由登录账号角色推导，保证权限只有一处来源。"""
     policy = settings_service.get_workflow_policy(session)
@@ -3467,7 +3377,6 @@ def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | No
     stmt = select(User).where(or_(*conditions))
     if session.scalar(stmt.limit(1)):
         return None
-    roles = _validate_role_names(session, payload.roles)
     from app.services import auth_service
 
     # 未显式提供初始密码时，由系统生成一次性临时密码（24 小时内有效）
@@ -3487,8 +3396,6 @@ def create_team_member(session: Session, payload: TeamMemberCreate) -> dict | No
         role=_user_role_label(payload.system_role),
         email=email,
         dingtalk_mobile=(getattr(payload, "dingtalk_mobile", "") or "").strip(),
-        job_title=roles[0] if roles else "",
-        business_roles=",".join(roles),
         password_hash=auth_service.hash_password(initial_password),
         must_change_password=True,
         temp_password_expires_at=expires_at,
@@ -3545,14 +3452,14 @@ def update_team_member(
     )
     if duplicate:
         raise ValueError("同名或同邮箱的成员已存在")
-    roles = _validate_role_names(session, payload.roles)
     user.display_name = name
     user.email = email
     user.dingtalk_mobile = (getattr(payload, "dingtalk_mobile", "") or "").strip()
-    user.job_title = roles[0] if roles else ""
-    user.business_roles = ",".join(roles)
     user.role = new_role
     user.active = new_active
+    if role_changed:
+        # 账户类型变化时清空旧策略，避免旧类型的页面/字段限制残留到新类型
+        user.permissions = None
     # 停用或角色变更时立即吊销该成员全部会话，防止旧登录态继续生效
     if deactivating or role_changed:
         session.execute(delete(UserSession).where(UserSession.user_id == user.id))
@@ -3689,205 +3596,6 @@ def set_current_operator(session: Session, name: str) -> dict:
     return settings_service.update_workflow_policy(
         session, {**policy, "current_operator": operator}
     )
-
-
-def create_business_role(session: Session, payload: BusinessRoleCreate) -> dict | None:
-    name = payload.name.strip()
-    if session.scalar(
-        select(func.count()).select_from(BusinessRole).where(BusinessRole.name == name)
-    ):
-        return None
-    role = BusinessRole(
-        name=name,
-        desc=payload.desc.strip(),
-        kind=payload.kind,
-        active=True,
-        builtin=False,
-    )
-    session.add(role)
-    session.commit()
-    return next(item for item in role_dict(session) if item["id"] == role.id)
-
-
-def update_business_role(
-    session: Session, role_id: int, payload: BusinessRoleUpdate
-) -> dict | None:
-    role = session.get(BusinessRole, role_id)
-    if role is None:
-        return None
-    name = payload.name.strip()
-    duplicate = session.scalar(
-        select(func.count())
-        .select_from(BusinessRole)
-        .where(BusinessRole.name == name, BusinessRole.id != role_id)
-    )
-    if duplicate:
-        raise ValueError("同名角色已存在")
-    old_name = role.name
-    role.name = name
-    role.desc = payload.desc.strip()
-    role.kind = payload.kind
-    role.active = payload.active
-    session.commit()
-    if old_name != name:
-        for member in session.scalars(select(User)).all():
-            names = _split_names(member.business_roles)
-            if old_name in names:
-                member.business_roles = ",".join(
-                    name if item == old_name else item for item in names
-                )
-                member.job_title = (
-                    name if member.job_title == old_name else member.job_title
-                )
-        session.commit()
-    return next(item for item in role_dict(session) if item["id"] == role_id)
-
-
-def set_business_role_active(
-    session: Session, role_id: int, active: bool
-) -> dict | None:
-    role = session.get(BusinessRole, role_id)
-    if role is None:
-        return None
-    role.active = active
-    session.commit()
-    return next(item for item in role_dict(session) if item["id"] == role_id)
-
-
-def delete_business_role(session: Session, role_id: int) -> str | None:
-    """删除业务角色。只要角色下还有独立业务人员记录就不允许删。
-    数据库外键已配置 ondelete CASCADE，有成员就拒绝。"""
-    role = session.get(BusinessRole, role_id)
-    if role is None:
-        return None
-    name = role.name
-    ensure_business_roles(session)
-    member_count = (
-        session.scalar(
-            select(func.count())
-            .select_from(BusinessRoleMember)
-            .where(BusinessRoleMember.role_id == role_id)
-        )
-        or 0
-    )
-    if member_count > 0:
-        raise ValueError(
-            f"角色「{name}」当前有 {member_count} 位成员，无法删除（请先移除成员）"
-        )
-    session.delete(role)
-    session.commit()
-    return name
-
-
-def create_business_role_member(
-    session: Session,
-    role_id: int,
-    *,
-    name: str,
-    company: str = "",
-    department: str = "",
-    function: str = "",
-) -> dict | None:
-    role = session.get(BusinessRole, role_id)
-    if role is None:
-        return None
-    member = BusinessRoleMember(
-        role_id=role_id,
-        name=name.strip(),
-        company=company.strip(),
-        department=department.strip(),
-        function=function.strip(),
-    )
-    session.add(member)
-    session.commit()
-    return {
-        "member_id": member.id,
-        "name": member.name,
-        "company": member.company,
-        "department": member.department,
-        "function": member.function,
-    }
-
-
-def update_business_role_member(
-    session: Session,
-    member_id: int,
-    *,
-    name: str,
-    company: str = "",
-    department: str = "",
-    function: str = "",
-) -> dict | None:
-    member = session.get(BusinessRoleMember, member_id)
-    if member is None:
-        return None
-    member.name = name.strip()
-    member.company = company.strip()
-    member.department = department.strip()
-    member.function = function.strip()
-    session.commit()
-    return {
-        "member_id": member.id,
-        "name": member.name,
-        "company": member.company,
-        "department": member.department,
-        "function": member.function,
-    }
-
-
-def delete_business_role_member(session: Session, member_id: int) -> str | None:
-    member = session.get(BusinessRoleMember, member_id)
-    if member is None:
-        return None
-    name = member.name
-    session.delete(member)
-    session.commit()
-    return name
-
-
-def sync_business_role_members_from_owners(session: Session, role_id: int) -> int:
-    """把案件 ip_assets.owner DISTINCT 里漂着的人名补录进业务人员表（去重）。
-
-    返回本次新增的条数。角色不存在则 raise ValueError。
-    """
-    role = session.get(BusinessRole, role_id)
-    if role is None:
-        raise ValueError("角色不存在")
-
-    existing_names = {
-        row[0]
-        for row in session.execute(
-            select(BusinessRoleMember.name).where(BusinessRoleMember.role_id == role_id)
-        ).all()
-    }
-
-    historical_owners = [
-        name.strip()
-        for (name,) in session.execute(
-            select(IpAsset.owner)
-            .distinct()
-            .where(IpAsset.owner.isnot(None), IpAsset.owner != "")
-        ).all()
-        if name and name.strip() and _valid_option(name.strip())
-    ]
-
-    added = 0
-    for owner in historical_owners:
-        if owner in existing_names:
-            continue
-        session.add(
-            BusinessRoleMember(
-                role_id=role_id,
-                name=owner,
-                company="",
-                department="",
-                function="",
-            )
-        )
-        existing_names.add(owner)
-        added += 1
-    session.commit()
-    return added
 
 
 def chat_answer(session: Session, question: str, asset_id: int | None = None) -> dict:

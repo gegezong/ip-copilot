@@ -26,7 +26,6 @@ def _member_payload(**overrides) -> dict:
         "password": "InitPass123",
         "email": "member_x@example.com",
         "system_role": "viewer",
-        "roles": [],
     }
     payload.update(overrides)
     return payload
@@ -37,7 +36,6 @@ def _update_payload(member: dict, **overrides) -> dict:
         "name": member["name"],
         "email": member["email"],
         "system_role": member["system_role"],
-        "roles": member["roles"],
         "active": member["active"],
     }
     payload.update(overrides)

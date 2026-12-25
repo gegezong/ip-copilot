@@ -215,11 +215,7 @@ class TeamMemberCreate(BaseModel):
     password: str = Field(default="", max_length=128)
     email: str = Field(default="", max_length=128)
     dingtalk_mobile: str = Field(default="", max_length=32)
-    role: str = Field(default="专利代理师", max_length=32)
-    system_role: str = Field(
-        default="viewer", pattern="^(admin|auditor|operator|viewer)$"
-    )
-    roles: list[str] = Field(default_factory=list)
+    system_role: str = Field(default="viewer", pattern="^(admin|operator|viewer)$")
 
     @field_validator("password")
     @classmethod
@@ -233,36 +229,8 @@ class TeamMemberUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     email: str = Field(default="", max_length=128)
     dingtalk_mobile: str = Field(default="", max_length=32)
-    system_role: str = Field(pattern="^(admin|auditor|operator|viewer)$")
-    roles: list[str] = Field(default_factory=list)
+    system_role: str = Field(pattern="^(admin|operator|viewer)$")
     active: bool = True
-
-
-class BusinessRoleCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=32)
-    desc: str = Field(default="", max_length=128)
-    kind: str = Field(default="internal", pattern="^(internal|external)$")
-
-
-class BusinessRoleUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=32)
-    desc: str = Field(default="", max_length=128)
-    kind: str = Field(pattern="^(internal|external)$")
-    active: bool = True
-
-
-class BusinessRoleMemberCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=64)
-    company: str = Field(default="", max_length=64)
-    department: str = Field(default="", max_length=64)
-    function: str = Field(default="", max_length=64)
-
-
-class BusinessRoleMemberUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=64)
-    company: str = Field(default="", max_length=64)
-    department: str = Field(default="", max_length=64)
-    function: str = Field(default="", max_length=64)
 
 
 TRANSITION_ACTIONS = ("advance", "back", "set_stage", "close", "reopen", "set_type")

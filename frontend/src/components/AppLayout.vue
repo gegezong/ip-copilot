@@ -592,25 +592,24 @@ watch(sidebarHidden, (value) => {
   localStorage.setItem(SIDEBAR_KEY, value ? "1" : "0");
 });
 
-const navItems = computed(() => [
-  { path: "/dashboard", label: "概览", icon: "overview" },
-  { path: "/assets", label: "专利案件", icon: "cases" },
-  {
-    path: "/deadlines",
-    label: "期限管理",
-    icon: "calendar",
-    badge: weekDue.value,
-  },
-  { path: "/fees", label: "费用管理", icon: "wallet" },
-  { path: "/assistant", label: "AI 小助手", icon: "sparkle" },
-  { path: "/todos", label: "待办复核", icon: "review", badge: todoBadge.value },
-  ...(session.isAdmin || session.user.role === "auditor"
-    ? [{ path: "/team", label: "人员管理", icon: "team" }]
-    : []),
-  ...(session.isAdmin
-    ? [{ path: "/settings", label: "系统设置", icon: "settings" }]
-    : []),
-]);
+const navItems = computed(() =>
+  [
+    { path: "/dashboard", label: "概览", icon: "overview", page: "dashboard" },
+    { path: "/assets", label: "专利案件", icon: "cases", page: "assets" },
+    {
+      path: "/deadlines",
+      label: "期限管理",
+      icon: "calendar",
+      page: "deadlines",
+      badge: weekDue.value,
+    },
+    { path: "/fees", label: "费用管理", icon: "wallet", page: "fees" },
+    { path: "/assistant", label: "AI 小助手", icon: "sparkle", page: "assistant" },
+    { path: "/todos", label: "待办复核", icon: "review", page: "todos", badge: todoBadge.value },
+    { path: "/team", label: "人员管理", icon: "team", page: "team" },
+    { path: "/settings", label: "系统设置", icon: "settings", page: "settings" },
+  ].filter((item) => session.canPage(item.page)),
+);
 
 function isActive(path: string) {
   if (path === "/dashboard") return route.path === "/dashboard";

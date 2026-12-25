@@ -59,7 +59,10 @@ export function isUrgent(value?: string | null): boolean {
   return diff <= 7 * 24 * 3600 * 1000;
 }
 
-export function formatMoney(value?: number | null): string {
+export function formatMoney(value?: number | string | null): string {
+  if (typeof value === "string" && value.trim() && !/^-?\d+(\.\d+)?$/.test(value.trim())) {
+    return value;
+  }
   const amount = Number(value ?? 0);
   if (!Number.isFinite(amount)) return "0.00";
   return amount.toLocaleString("zh-CN", {

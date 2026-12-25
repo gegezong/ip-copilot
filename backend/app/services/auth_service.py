@@ -324,14 +324,6 @@ def require_admin(request: Request, session: Session) -> User:
     return user
 
 
-def require_admin_or_auditor(request: Request, session: Session) -> User:
-    """人员管理与审计查询：管理员与只读审计员可读，写操作仍仅管理员。"""
-    user = current_user(request, session)
-    if user.role not in ("admin", "auditor"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该操作仅管理员或只读审计员可执行")
-    return user
-
-
 def optional_user(request: Request, session: Session) -> User | None:
     """不强制登录的场景（如会话探测）使用。"""
     try:

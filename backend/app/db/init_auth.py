@@ -21,8 +21,7 @@ from app.db.session import SessionLocal, engine
 from app.models.auth import User, UserSession
 from app.services.auth_service import hash_password
 
-# 真实人员账号：1 名管理员 + 若干只读用户。
-# 业务角色取自案件负责人真实数据；密码全部来自环境变量或随机生成。
+# 真实人员账号：1 名管理员 + 若干只读用户；密码全部来自环境变量或随机生成。
 ACCOUNTS = [
     {
         "username": "admin",
@@ -30,7 +29,6 @@ ACCOUNTS = [
         "role": "admin",
         "email": "admin@ip-copilot.local",
         "job_title": "工作台管理员",
-        "business_roles": "工作台管理员",
     },
     {
         "username": "chensiyuan",
@@ -38,7 +36,6 @@ ACCOUNTS = [
         "role": "viewer",
         "email": "siyuan.chen@example.com",
         "job_title": "专利代理师",
-        "business_roles": "专利代理师",
     },
     {
         "username": "linyue",
@@ -46,7 +43,6 @@ ACCOUNTS = [
         "role": "viewer",
         "email": "yue.lin@example.com",
         "job_title": "专利代理师",
-        "business_roles": "专利代理师",
     },
     {
         "username": "zhouning",
@@ -54,7 +50,6 @@ ACCOUNTS = [
         "role": "viewer",
         "email": "ning.zhou@example.com",
         "job_title": "审核专员",
-        "business_roles": "审核专员",
     },
     {
         "username": "xuzhixing",
@@ -62,7 +57,6 @@ ACCOUNTS = [
         "role": "viewer",
         "email": "zhixing.xu@example.com",
         "job_title": "流程专员",
-        "business_roles": "流程专员",
     },
     {
         "username": "shenjia",
@@ -70,7 +64,6 @@ ACCOUNTS = [
         "role": "viewer",
         "email": "jia.shen@example.com",
         "job_title": "文档专员",
-        "business_roles": "文档专员",
     },
 ]
 
@@ -96,7 +89,6 @@ def init(session: Session) -> list[tuple[str, str]]:
             existing.role = account["role"]
             existing.email = account["email"]
             existing.job_title = account["job_title"]
-            existing.business_roles = account["business_roles"]
             existing.active = True
             continue
         password = _resolve_initial_password(username)
@@ -107,7 +99,6 @@ def init(session: Session) -> list[tuple[str, str]]:
                 role=account["role"],
                 email=account["email"],
                 job_title=account["job_title"],
-                business_roles=account["business_roles"],
                 password_hash=hash_password(password),
                 active=True,
             )
@@ -125,7 +116,6 @@ def main() -> None:
         for name, ddl in (
             ("email", "TEXT NOT NULL DEFAULT ''"),
             ("job_title", "TEXT NOT NULL DEFAULT ''"),
-            ("business_roles", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in cols:
                 conn.exec_driver_sql(f"ALTER TABLE users ADD COLUMN {name} {ddl}")

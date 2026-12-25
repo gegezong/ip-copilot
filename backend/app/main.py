@@ -133,17 +133,27 @@ async def auth_guard(request: Request, call_next):
                 content={"detail": "首次登录或密码被重置后，请先修改初始密码"},
             )
 
-        if request.method in WRITE_METHODS and user.role != "admin":
-            feature = permission_service.required_feature(request.method, path)
-            if feature is not None:
-                granted = permission_service.effective_permissions(db, user)
-                if feature not in granted:
+        if user.role != "admin":
+            policy = permission_service.effective_policy(db, user)
+            request.state.permission_policy = policy
+            if request.method in WRITE_METHODS:
+                feature = permission_service.required_feature(request.method, path)
+                if feature is not None and feature not in policy["features"]:
                     return JSONResponse(
                         status_code=403,
                         content={
                             "detail": permission_service.denied_message(
                                 feature, user.role
                             )
+                        },
+                    )
+            else:
+                page = permission_service.required_page(request.method, path)
+                if page is not None and page not in policy["pages"]:
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "detail": permission_service.denied_message(page=page)
                         },
                     )
 

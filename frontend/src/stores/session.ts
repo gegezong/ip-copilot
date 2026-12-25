@@ -7,9 +7,14 @@ const GUEST: AuthUser = {
   username: "",
   display_name: "",
   role: "viewer",
+  account_type: "viewer",
   is_admin: false,
   permissions: [],
   permission_mode: "viewer",
+  pages: [],
+  case_fields: [],
+  case_masked_fields: [],
+  case_list_limit: 0,
   must_change_password: false,
   last_login_at: null,
   last_login_ip: "",
@@ -46,14 +51,24 @@ export const useSessionStore = defineStore("session", {
   getters: {
     isAuthenticated: (state) => state.user.id > 0,
     isAdmin: (state) => state.user.is_admin,
-    /** 是否具备某项功能权限：管理员始终具备，操作员按生效功能列表，只读用户固定仅导出。 */
+    /** 是否具备某项功能权限：管理员始终具备，其余按生效功能列表。 */
     can: (state) => (feature: string) =>
       state.user.is_admin || (state.user.permissions ?? []).includes(feature),
+    /** 是否可访问某个页面（管理员始终具备）。 */
+    canPage: (state) => (page: string) =>
+      state.user.is_admin || (state.user.pages ?? []).includes(page),
+    /** 是否可查看某个案件字段（管理员始终具备）。 */
+    canCaseField: (state) => (field: string) =>
+      state.user.is_admin || field === "name" || (state.user.case_fields ?? []).includes(field),
+    /** 案件字段是否被要求脱敏展示（后端已对返回值脱敏，前端可据此加提示）。 */
+    isCaseFieldMasked: (state) => (field: string) =>
+      !state.user.is_admin && (state.user.case_masked_fields ?? []).includes(field),
+    /** 案件列表最大可见条数；0 表示不限。 */
+    caseListLimit: (state) => state.user.case_list_limit ?? 0,
     username: (state) => state.user.username,
     displayName: (state) => state.user.display_name || state.user.username,
     roleLabel(): string {
-      if (this.isAdmin) return "工作台管理员";
-      if (this.user.role === "auditor") return "只读审计员";
+      if (this.isAdmin) return "管理员";
       if (this.user.role === "operator") return "操作员";
       return "只读用户";
     },

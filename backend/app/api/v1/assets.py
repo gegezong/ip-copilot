@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.db.session import SessionLocal, get_db
 from app.models.ip import Activity, CommunicationLog, IpAsset, IpDocument, ProgressEvent
 from app.schemas.ip import AssetExportRequest
-from app.services import export_service, ip_service
+from app.services import export_service, ip_service, permission_service
 from app.schemas.ip import (
     AssetCreate,
     AssetSelectionExportRequest,
@@ -58,6 +58,7 @@ def _unique_path(directory: Path, filename: str) -> Path:
 
 @router.get("")
 def list_assets(
+    request: Request,
     search: str = "",
     stage: str = "",
     ip_type: str = "",
@@ -79,7 +80,18 @@ def list_assets(
     search_fields: str = Query("", max_length=400),
     db: Session = Depends(get_db),
 ) -> dict:
-    return ip_service.list_assets(
+    user = getattr(request.state, "user", None)
+    policy = getattr(request.state, "permission_policy", None)
+    if user is not None and policy is None:
+        policy = permission_service.effective_policy(db, user)
+    limit = (policy or {}).get("case_list_limit", 0)
+    effective_page = page
+    effective_size = page_size
+    if limit > 0:
+        effective_size = min(page_size, limit)
+        max_page = max(1, (limit + effective_size - 1) // effective_size)
+        effective_page = min(page, max_page)
+    result = ip_service.list_assets(
         db,
         search=search,
         stage=stage,
@@ -92,8 +104,8 @@ def list_assets(
         date_field=date_field,
         date_from=date_from,
         date_to=date_to,
-        page=page,
-        page_size=page_size,
+        page=effective_page,
+        page_size=effective_size,
         order_by=order_by,
         order_dir=order_dir,
         conditions=conditions,
@@ -101,6 +113,21 @@ def list_assets(
         search_text=search_text,
         search_fields=search_fields,
     )
+    if limit > 0:
+        overflow = max(0, (effective_page - 1) * effective_size)
+        result["items"] = result["items"][: max(0, limit - overflow)]
+        result["total"] = min(result["total"], limit)
+        result["page"] = effective_page
+        result["page_size"] = effective_size
+        result["case_list_limit"] = limit
+    if user is not None and policy is not None:
+        result["items"] = [
+            permission_service.apply_case_field_policy(user, item, policy=policy)
+            for item in result["items"]
+        ]
+        result["case_fields"] = policy["case_fields"]
+        result["case_masked_fields"] = policy["case_masked_fields"]
+    return result
 
 
 @router.get("/ids")
@@ -162,12 +189,23 @@ def batch_transition(payload: BatchTransitionCreate, db: Session = Depends(get_d
 
 
 @router.post("/export")
-async def export_assets(payload: AssetExportRequest, db: Session = Depends(get_db)) -> Response:
+async def export_assets(
+    payload: AssetExportRequest, request: Request, db: Session = Depends(get_db)
+) -> Response:
     """按所选字段导出 ZIP：Excel（含原生图表）+ 可视化报告 HTML + AI 分析（可选）+ 图表 PNG。
 
-    导出属于只读操作，只读账号同样可用。仅 use_ai 开启时调用大模型；
-    AI 分析失败时优雅降级，不影响导出。
+    导出属于只读操作，只读账号同样可用；导出字段受用户可见案件字段限制。
+    仅 use_ai 开启时调用大模型；AI 分析失败时优雅降级，不影响导出。
     """
+    user = getattr(request.state, "user", None)
+    if user is not None:
+        policy = getattr(request.state, "permission_policy", None) or permission_service.effective_policy(db, user)
+        visible = set(policy["case_fields"]) | permission_service.ALWAYS_VISIBLE_FIELDS
+        source = payload.fields or list(export_service.FIELD_CATALOG)
+        payload.fields = [
+            key for key in source
+            if (key in visible or key.startswith("cf_")) and (key in export_service.FIELD_CATALOG or key.startswith("cf_"))
+        ] or ["name"]
     analysis = await export_service.generate_analysis(db, payload) if payload.use_ai else None
 
     # 打包涉及 openpyxl / matplotlib 等重 CPU 与文件 IO 的同步逻辑，
@@ -191,9 +229,18 @@ async def export_assets(payload: AssetExportRequest, db: Session = Depends(get_d
 
 @router.post("/export-selection")
 async def export_selection_assets(
-    payload: AssetSelectionExportRequest, db: Session = Depends(get_db)
+    payload: AssetSelectionExportRequest, request: Request, db: Session = Depends(get_db)
 ) -> Response:
     """局部导出：仅导出勾选案件的纯 Excel 表格（无图表与 AI 分析），只读账号可用。"""
+    user = getattr(request.state, "user", None)
+    if user is not None:
+        policy = getattr(request.state, "permission_policy", None) or permission_service.effective_policy(db, user)
+        visible = set(policy["case_fields"]) | permission_service.ALWAYS_VISIBLE_FIELDS
+        source = payload.fields or list(export_service.FIELD_CATALOG)
+        payload.fields = [
+            key for key in source
+            if (key in visible or key.startswith("cf_")) and (key in export_service.FIELD_CATALOG or key.startswith("cf_"))
+        ] or ["name"]
 
     def _build() -> tuple[bytes, str]:
         with SessionLocal() as export_db:
@@ -309,10 +356,16 @@ def import_assets(
 
 
 @router.get("/{asset_id}")
-def get_asset(asset_id: int, db: Session = Depends(get_db)) -> dict:
+def get_asset(asset_id: int, request: Request, db: Session = Depends(get_db)) -> dict:
     detail = ip_service.get_asset(db, asset_id)
     if not detail:
         raise HTTPException(status_code=404, detail="案件不存在")
+    user = getattr(request.state, "user", None)
+    if user is not None:
+        policy = getattr(request.state, "permission_policy", None) or permission_service.effective_policy(db, user)
+        detail = permission_service.apply_case_field_policy(user, detail, policy=policy)
+        detail["case_fields"] = policy["case_fields"]
+        detail["case_masked_fields"] = policy["case_masked_fields"]
     return detail
 
 

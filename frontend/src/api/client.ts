@@ -7,9 +7,6 @@ import type {
   AssetTransition,
   BatchTransitionInput,
   BatchTransitionResult,
-  BusinessRole,
-  BusinessRoleMember,
-  BusinessRoleMemberInput,
   ChatPayload,
   CommunicationLog,
   ConversationDetail,
@@ -20,6 +17,7 @@ import type {
   ProgressEvent,
   ProgressEventInput,
   AuditLogItem,
+  PermissionPolicy,
   PermissionTemplate,
   ReviewPayload,
   TeamMember,
@@ -161,11 +159,18 @@ export interface AuthUser {
   id: number;
   username: string;
   display_name: string;
-  role: "admin" | "auditor" | "operator" | "viewer";
+  role: "admin" | "operator" | "viewer";
+  account_type: "admin" | "operator" | "viewer";
   is_admin: boolean;
   /** 当前账号生效的功能权限 key 列表；管理员为全部功能，只读用户固定仅查看与导出 */
   permissions: string[];
   permission_mode: "admin" | "viewer" | "default" | "custom";
+  /** 当前账号生效的三维权限策略 */
+  permission_policy?: PermissionPolicy;
+  pages?: string[];
+  case_fields?: string[];
+  case_masked_fields?: string[];
+  case_list_limit?: number;
   /** 首次登录或密码被重置后为 true，需先修改密码 */
   must_change_password: boolean;
   last_login_at: string | null;
@@ -537,66 +542,35 @@ export const api = {
     }),
   deleteMember: (id: number) =>
     request<{ deleted: string }>(`/team/${id}`, { method: "DELETE" }),
-  businessRoles: () => request<{ items: BusinessRole[] }>("/team/roles"),
-  createBusinessRole: (payload: { name: string; desc: string; kind: string }) =>
-    request<BusinessRole>("/team/roles", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  updateBusinessRole: (
-    id: number,
-    payload: { name: string; desc: string; kind: string; active: boolean },
-  ) =>
-    request<BusinessRole>(`/team/roles/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  setBusinessRoleActive: (id: number, active: boolean) =>
-    request<BusinessRole>(`/team/roles/${id}/active`, {
-      method: "POST",
-      body: JSON.stringify({ active }),
-    }),
-  deleteBusinessRole: (id: number) =>
-    request<{ deleted: string }>(`/team/roles/${id}`, { method: "DELETE" }),
-  addBusinessRoleMember: (roleId: number, payload: BusinessRoleMemberInput) =>
-    request<BusinessRoleMember>(`/team/roles/${roleId}/members`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  updateBusinessRoleMember: (roleId: number, memberId: number, payload: BusinessRoleMemberInput) =>
-    request<BusinessRoleMember>(`/team/roles/${roleId}/members/${memberId}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  removeBusinessRoleMember: (roleId: number, memberId: number) =>
-    request<{ deleted: string }>(`/team/roles/${roleId}/members/${memberId}`, { method: "DELETE" }),
-  syncRoleMembersFromOwners: (roleId: number) =>
-    request<{ message: string; added: number }>(`/team/roles/${roleId}/members/sync-from-owners`, { method: "POST" }),
   team: () => request<TeamPayload>("/team"),
-  updateDefaultPermissions: (features: string[]) =>
-    request<{ features: string[] }>("/team/permission-defaults", {
+  updateDefaultPermissions: (payload: Partial<PermissionPolicy>) =>
+    request<PermissionPolicy>("/team/permission-defaults", {
       method: "PUT",
-      body: JSON.stringify({ features }),
+      body: JSON.stringify(payload),
     }),
-  updateMemberPermissions: (memberId: number, payload: { mode: "default" | "custom"; features: string[] }) =>
+  updateMemberPermissions: (
+    memberId: number,
+    payload: { mode: "default" | "custom"; policy?: Partial<PermissionPolicy> },
+  ) =>
     request<{
       ok: boolean;
       member_id: number;
-      mode: "admin" | "default" | "custom";
-      custom: string[] | null;
-      effective: string[];
+      mode: "admin" | "viewer" | "default" | "custom";
+      policy: PermissionPolicy;
     }>(`/team/${memberId}/permissions`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  createPermissionTemplate: (payload: { name: string; desc: string; features: string[] }) =>
+  createPermissionTemplate: (
+    payload: { name: string; desc: string } & Partial<PermissionPolicy>,
+  ) =>
     request<PermissionTemplate>("/team/permission-templates", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   updatePermissionTemplate: (
     id: string,
-    payload: { name: string; desc: string; features: string[] },
+    payload: { name: string; desc: string } & Partial<PermissionPolicy>,
   ) =>
     request<PermissionTemplate>(`/team/permission-templates/${id}`, {
       method: "PUT",

@@ -9,9 +9,26 @@ from app.core.logging import logger
 from app.core.time import utcnow
 from app.db.session import get_db
 from app.models.auth import User
-from app.services import audit_service, auth_service, dingtalk_service
+from app.services import audit_service, auth_service, dingtalk_service, permission_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _with_policy(db: Session, payload: dict) -> dict:
+    """为登录与当前用户响应补充细粒度策略字段。"""
+    db_user = db.get(User, payload.get("id") or 0)
+    if db_user is None:
+        return payload
+    policy = permission_service.effective_policy(db, db_user)
+    return {
+        **payload,
+        "account_type": permission_service.account_type(db_user),
+        "permission_policy": policy,
+        "pages": policy["pages"],
+        "case_fields": policy["case_fields"],
+        "case_masked_fields": policy["case_masked_fields"],
+        "case_list_limit": policy["case_list_limit"],
+    }
 
 
 class LoginPayload(BaseModel):
@@ -101,7 +118,7 @@ def login(
         summary=f"登录成功：{username}",
     )
     logger.info("登录成功：user=%s ip=%s", username, ip)
-    return user
+    return _with_policy(db, user)
 
 
 @router.post("/logout")
@@ -123,7 +140,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
 
 @router.get("/me")
 def me(request: Request, db: Session = Depends(get_db)) -> dict:
-    return auth_service.user_payload(auth_service.current_user(request, db), db)
+    return _with_policy(db, auth_service.user_payload(auth_service.current_user(request, db), db))
 
 
 @router.post("/change-password")

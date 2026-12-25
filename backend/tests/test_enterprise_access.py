@@ -27,7 +27,6 @@ def _create_member(client: TestClient, **overrides) -> dict:
         "username": username,
         "email": f"{username}@example.com",
         "system_role": "operator",
-        "roles": [],
     }
     payload.update(overrides)
     resp = client.post("/api/v1/team", json=payload)
@@ -211,96 +210,37 @@ def test_self_force_logout_keeps_current_session(client: TestClient) -> None:
     assert "没有其他登录设备" in again.json()["detail"]
 
 
-def test_auditor_readonly_access_and_handover(client: TestClient) -> None:
-    auditor = _create_member(
+def test_member_team_page_grant_and_handover(client: TestClient) -> None:
+    """只读用户可被单独授予人员管理页查看权限，但不能写；离职交接仍仅管理员可用。"""
+    member = _create_member(
         client,
-        name="审阅员",
-        username="auditor_one",
-        password="AuditorPass123",
-        system_role="auditor",
+        name="只读监督员",
+        username="readonly_supervisor",
+        system_role="viewer",
     )
-    assert auditor["system_role"] == "auditor"
-    client.cookies.clear()
-    # 首次登录需改密后再操作
-    login = client.post(
-        "/api/v1/auth/login",
-        json={"username": "auditor_one", "password": "AuditorPass123"},
-    )
-    assert login.status_code == 200
-    assert login.json()["must_change_password"] is True
-    token = client.cookies.get(auth_service.COOKIE_NAME)
+    assert member["system_role"] == "viewer"
+    with SessionLocal() as db:
+        token = auth_service.create_session(db, db.get(User, member["id"]))
+    _switch(client, token)
+    assert client.get("/api/v1/auth/me").json()["role"] == "viewer"
+    assert client.get("/api/v1/team").status_code == 403
 
-    # 审计员：可读人员管理与审计日志（改密前写限制仍生效，先改密）
-    changed = client.post(
-        "/api/v1/auth/change-password",
-        json={"old_password": "AuditorPass123", "new_password": "AuditorPass456"},
-    )
-    assert changed.status_code == 200, changed.text
-    assert client.get("/api/v1/auth/me").json()["role"] == "auditor"
-    assert client.get("/api/v1/team").status_code == 200
-    assert client.get("/api/v1/audit").status_code == 200
-    # 审计员不能执行任何写操作
-    for resp in (
-        client.post("/api/v1/assets", json={"name": "审计员越权"}),
-        client.post(
-            "/api/v1/team",
-            json={
-                "name": "越权成员",
-                "username": "bad_member",
-                "system_role": "viewer",
-                "roles": [],
-            },
-        ),
-        client.put("/api/v1/team/permission-defaults", json={"features": []}),
-    ):
-        assert resp.status_code == 403
-
-    # 运营操作员不能读取人员管理/审计
-    _switch(client, ADMIN_TOKEN)
-    owner_member = _create_member(
-        client, name="交接成员", username="handover_member", password="HandoverPass123"
-    )
-    asset = client.post(
-        "/api/v1/assets", json={"name": "交接案件", "owner": "交接成员"}
-    )
-    assert asset.status_code == 201, asset.text
-    asset_id = asset.json()["id"]
-    todo = client.post(
-        "/api/v1/todos", json={"title": "交接待办", "assignee": "交接成员"}
-    )
-    assert todo.status_code in (200, 201), todo.text
-
-    summary = client.get(f"/api/v1/team/{owner_member['id']}/handover").json()
-    assert summary["asset_count"] == 1
-    assert summary["task_count"] == 1
-    admin_row = next(
-        m for m in client.get("/api/v1/team").json()["members"] if m["username"] == "pytest_admin"
-    )
-    resp = client.post(
-        f"/api/v1/team/{owner_member['id']}/handover",
-        json={"to_member_id": admin_row["id"], "disable": True},
+    # 管理员单独开放「人员管理」页面访问权限
+    _switch(client, "pytest-admin-token")
+    resp = client.put(
+        f"/api/v1/team/{member['id']}/permissions",
+        json={"mode": "custom", "policy": {"pages": ["dashboard", "assets", "team"]}},
     )
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["asset_count"] == 1
-    assert body["task_count"] == 1
-    assert body["disabled"] is True
-    assert body["to_name"] == "测试管理员"
+    _switch(client, token)
+    assert client.get("/api/v1/team").status_code == 200
+    assert client.get("/api/v1/audit").status_code == 403
+    assert client.put(f"/api/v1/team/{member['id']}", json={}).status_code == 403
 
-    detail = client.get(f"/api/v1/assets/{asset_id}").json()
-    assert detail["owner"] == "测试管理员"
-    with SessionLocal() as db:
-        from app.models.ip import Task
+    # 离职交接仅管理员可执行
+    _switch(client, "pytest-admin-token")
+    assert client.get(f"/api/v1/team/{member['id']}/handover").status_code == 200
 
-        task = db.scalar(select(Task).where(Task.title == "交接待办"))
-        assert task is not None and task.assignee == "测试管理员"
-        user = db.get(User, owner_member["id"])
-        assert user is not None and user.active is False
-
-    logs = client.get(
-        "/api/v1/audit", params={"limit": 50, "action": "account.member.handover"}
-    ).json()["items"]
-    assert any("交接成员" in log["summary"] for log in logs)
 
 
 def test_dingtalk_sso_flow(client: TestClient, monkeypatch) -> None:

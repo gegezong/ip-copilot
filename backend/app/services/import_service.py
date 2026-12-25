@@ -26,7 +26,7 @@ from app.db.seed import (
     text,
     unique_case_no,
 )
-from app.models.ip import Activity, AssetTransition, BusinessRole, Deadline, IpAsset
+from app.models.ip import Activity, AssetTransition, Deadline, IpAsset
 from app.models.system import DictOption
 from app.services import settings_service
 
@@ -594,17 +594,6 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
             session, ("agency", "company", "center")
         )
         synced["dicts"] = dict_stats
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        from app.services.ip_service import OWNER_ROLE_NAME
-
-        owner_role = session.scalar(
-            select(BusinessRole).where(BusinessRole.name == OWNER_ROLE_NAME)
-        )
-        if owner_role is not None:
-            added = _ip_service.sync_business_role_members_from_owners(session, owner_role.id)
-            synced["owners_added"] = added
     except Exception:  # noqa: BLE001
         pass
     result["synced"] = synced

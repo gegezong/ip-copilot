@@ -3,13 +3,27 @@ import AppLayout from "@/components/AppLayout.vue";
 import { useSessionStore } from "@/stores/session";
 import { recordNavigation } from "@/utils/breadcrumb";
 
-// 仅管理员可访问的路由（菜单同步隐藏）；人员管理额外允许只读审计员进入
+// 仅管理员可访问的路由（菜单同步隐藏）
 const ADMIN_ONLY_PREFIXES = ["/settings"];
 function isAdminOnly(path: string): boolean {
   return ADMIN_ONLY_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
 }
-function isTeamPath(path: string): boolean {
-  return path === "/team" || path.startsWith("/team/");
+
+// 路由对应的页面权限 key（与后端 permission_service.PAGES 一致）
+function requiredRoutePage(path: string): string | null {
+  if (path === "/dashboard") return "dashboard";
+  if (path === "/activities") return "activities";
+  if (path === "/assets/new") return "asset_create";
+  if (path === "/assets/import" || path.startsWith("/assets/import/")) return "asset_import";
+  if (/^\/assets\/\d+\/flow\/?$/.test(path)) return "asset_flow";
+  if (path === "/assets" || path.startsWith("/assets/")) return "assets";
+  if (path === "/deadlines") return "deadlines";
+  if (path === "/fees") return "fees";
+  if (path === "/todos" || path === "/reviews") return "todos";
+  if (path === "/assistant") return "assistant";
+  if (path === "/team" || path.startsWith("/team/")) return "team";
+  if (path === "/settings") return "settings";
+  return null;
 }
 
 // 需要具体功能权限的路由：未开放对应功能时跳回概览
@@ -135,7 +149,8 @@ router.beforeEach(async (to) => {
   if (!session.isAdmin && isAdminOnly(to.path)) {
     return { path: "/dashboard" };
   }
-  if (isTeamPath(to.path) && !session.isAdmin && session.user.role !== "auditor") {
+  const page = requiredRoutePage(to.path);
+  if (page && !session.canPage(page) && to.path !== "/dashboard") {
     return { path: "/dashboard" };
   }
   const feature = requiredRouteFeature(to.path);

@@ -714,19 +714,19 @@
                 </div>
               </div>
 
-              <h3 class="section-title">专利基本信息</h3>
-              <div class="info-grid">
-                <div class="info-item">
+              <h3 v-if="session.canCaseField('ip_type')" class="section-title">专利基本信息</h3>
+              <div v-if="session.canCaseField('ip_type')" class="info-grid">
+                <div v-if="session.canCaseField('ip_type')" class="info-item">
                   <span class="info-label">专利类型</span>
                   <span class="info-value">{{ asset.ip_type }}</span>
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('application_no')" class="info-item">
                   <span class="info-label">申请号 / 登记号</span>
                   <span class="info-value mono">{{
                     asset.application_no || asset.grant_no || "待补充"
                   }}</span>
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('rd_code')" class="info-item">
                   <span class="info-label">RD 编号</span>
                   <span
                     class="info-value mono"
@@ -734,7 +734,7 @@
                     >{{ asset.rd_code || "–" }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('filed_on')" class="info-item">
                   <span class="info-label">受理日期</span>
                   <span
                     class="info-value"
@@ -742,7 +742,7 @@
                     >{{ formatDate(asset.filed_on) }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('granted_on')" class="info-item">
                   <span class="info-label">授权日期</span>
                   <span
                     class="info-value"
@@ -750,15 +750,15 @@
                     >{{ formatDate(asset.granted_on) }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('pledge_status')" class="info-item">
                   <span class="info-label">是否质押</span>
                   <span class="info-value">{{ asset.pledge_status }}</span>
                 </div>
               </div>
 
-              <h3 class="section-title">人员与组织归属</h3>
-              <div class="info-grid">
-                <div class="info-item">
+              <h3 v-if="session.canCaseField('company')" class="section-title">人员与组织归属</h3>
+              <div v-if="session.canCaseField('company')" class="info-grid">
+                <div v-if="session.canCaseField('company')" class="info-item">
                   <span class="info-label">所属公司</span>
                   <span
                     class="info-value"
@@ -766,7 +766,7 @@
                     >{{ asset.company || "–" }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('center')" class="info-item">
                   <span class="info-label">申请中心</span>
                   <span
                     class="info-value"
@@ -774,11 +774,11 @@
                     >{{ asset.center || "–" }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('owner')" class="info-item">
                   <span class="info-label">案件负责人</span>
                   <span class="info-value">{{ asset.owner || "待分配" }}</span>
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('applicant')" class="info-item">
                   <span class="info-label">申请人 / 申请单位</span>
                   <span
                     class="info-value"
@@ -786,7 +786,7 @@
                     >{{ asset.applicant || "–" }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('agency')" class="info-item">
                   <span class="info-label">代理公司</span>
                   <span
                     class="info-value"
@@ -794,7 +794,7 @@
                     >{{ asset.agency || "–" }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('first_inventor')" class="info-item">
                   <span class="info-label">第一发明人</span>
                   <span
                     class="info-value"
@@ -807,7 +807,7 @@
                   >
                 </div>
               </div>
-              <div class="inventor-row">
+              <div v-if="session.canCaseField('inventors')" class="inventor-row">
                 <span class="info-label"
                   >发明人 · {{ inventorChips.length }} 人</span
                 >
@@ -821,17 +821,17 @@
                 </div>
               </div>
 
-              <h3 class="section-title">推进进度</h3>
-              <div class="info-grid four-col">
-                <div class="info-item">
+              <h3 v-if="session.canCaseField('stage')" class="section-title">推进进度</h3>
+              <div v-if="session.canCaseField('stage')" class="info-grid four-col">
+                <div v-if="session.canCaseField('stage')" class="info-item">
                   <span class="info-label">案件阶段</span>
                   <span class="info-value">{{ asset.stage }}</span>
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('legal_status')" class="info-item">
                   <span class="info-label">法律状态</span>
                   <span class="info-value">{{ asset.legal_status }}</span>
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('due_on')" class="info-item">
                   <span class="info-label">下一截止日期</span>
                   <span
                     class="info-value"
@@ -860,15 +860,15 @@
                 </div>
               </div>
 
-              <h3 class="section-title accent">年费信息</h3>
-              <div class="info-grid">
-                <div class="info-item">
+              <h3 v-if="session.canCaseField('fee_amount')" class="section-title accent">年费信息</h3>
+              <div v-if="session.canCaseField('fee_amount')" class="info-grid">
+                <div v-if="session.canCaseField('fee_amount')" class="info-item">
                   <span class="info-label">年费金额</span>
                   <span class="info-value"
                     >¥{{ formatMoney(asset.fee_amount) }}</span
                   >
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('fee_status')" class="info-item">
                   <span class="info-label">年费状态</span>
                   <span class="info-value">
                     {{
@@ -880,7 +880,7 @@
                     }}
                   </span>
                 </div>
-                <div class="info-item">
+                <div v-if="session.canCaseField('fee_due')" class="info-item">
                   <span class="info-label">年费到期日</span>
                   <span
                     class="info-value"
@@ -890,7 +890,7 @@
                 </div>
               </div>
 
-              <p v-if="asset.note" class="note">备注：{{ asset.note }}</p>
+              <p v-if="asset.note && session.canCaseField('note')" class="note">备注：{{ asset.note }}</p>
             </template>
 
             <!-- 编辑模式 -->

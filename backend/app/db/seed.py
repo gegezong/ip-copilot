@@ -18,7 +18,6 @@ from app.models.ip import (
     IpDocument,
     ReviewItem,
     Task,
-    TeamMember,
 )
 from app.services.ip_service import CHECKLIST_POOL
 
@@ -491,7 +490,7 @@ def main() -> None:
             print(f"已有 {existing} 条案件数据，跳过导入。使用 --force 重新导入。")
             return
         if args.force:
-            for model in (Activity, IpDocument, ReviewItem, Task, Deadline, IpAsset, TeamMember):
+            for model in (Activity, IpDocument, ReviewItem, Task, Deadline, IpAsset):
                 session.query(model).delete()
             session.commit()
         seed(session, path)

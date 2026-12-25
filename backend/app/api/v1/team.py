@@ -4,26 +4,17 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.auth import User
-from app.schemas.ip import (
-    BusinessRoleCreate,
-    BusinessRoleMemberCreate,
-    BusinessRoleMemberUpdate,
-    BusinessRoleUpdate,
-    TeamMemberCreate,
-    TeamMemberUpdate,
-)
+from app.schemas.ip import TeamMemberCreate, TeamMemberUpdate
 from app.services import audit_service, auth_service, ip_service, permission_service
 
 router = APIRouter(tags=["team"])
 
 
-def _role_label(role: str) -> str:
+def _account_type_label(role: str) -> str:
     if role == "admin":
         return "管理员"
     if role == "operator":
         return "操作员"
-    if role == "auditor":
-        return "只读审计员"
     return "只读用户"
 
 
@@ -55,8 +46,7 @@ def _audit(
 
 @router.get("/team")
 def team_overview(request: Request, db: Session = Depends(get_db)) -> dict:
-    """团队总览；管理员与只读审计员可查看。"""
-    auth_service.require_admin_or_auditor(request, db)
+    """团队总览；页面访问权限由统一鉴权中间件按页面策略校验。"""
     return ip_service.team_page(db, request)
 
 
@@ -74,13 +64,9 @@ def create_member(
         db,
         request,
         "account.member.create",
-        f"新增成员「{member['name']}」（账号 {member['username']}，角色：{_role_label(member['system_role'])}）",
+        f"新增成员「{member['name']}」（账号 {member['username']}，账户类型：{_account_type_label(member['account_type'])}）",
         entity_id=member["id"],
-        detail={
-            "username": member["username"],
-            "system_role": member["system_role"],
-            "roles": member["roles"],
-        },
+        detail={"username": member["username"], "account_type": member["account_type"]},
     )
     return member
 
@@ -94,18 +80,41 @@ def invite_member(
 
 
 class PermissionDefaultsPayload(BaseModel):
-    features: list[str] = Field(default_factory=list)
+    features: list[str] | None = None
+    pages: list[str] | None = None
+    case_fields: list[str] | None = None
+    case_masked_fields: list[str] | None = None
+    case_list_limit: int | None = None
+    policy: dict | None = None
 
 
 class MemberPermissionsPayload(BaseModel):
     mode: str = Field(pattern="^(default|custom)$")
-    features: list[str] = Field(default_factory=list)
+    features: list[str] | None = None
+    pages: list[str] | None = None
+    case_fields: list[str] | None = None
+    case_masked_fields: list[str] | None = None
+    case_list_limit: int | None = None
+    policy: dict | None = None
 
 
 class PermissionTemplatePayload(BaseModel):
     name: str = Field(min_length=1, max_length=32)
     desc: str = Field(default="", max_length=120)
     features: list[str] = Field(default_factory=list)
+    pages: list[str] | None = None
+    case_fields: list[str] = Field(default_factory=list)
+    case_masked_fields: list[str] = Field(default_factory=list)
+    case_list_limit: int = 0
+
+
+def _merge_policy_payload(payload: PermissionDefaultsPayload | MemberPermissionsPayload) -> dict:
+    data = dict(payload.policy or {})
+    for key in ("features", "pages", "case_fields", "case_masked_fields", "case_list_limit"):
+        value = getattr(payload, key, None)
+        if value is not None:
+            data[key] = value
+    return data
 
 
 @router.put("/team/permission-defaults")
@@ -114,20 +123,58 @@ def update_permission_defaults(
     request: Request,
     db: Session = Depends(get_db),
 ) -> dict:
-    """设置操作员通用的默认开放功能。"""
-    before = permission_service.get_default_permissions(db)
+    """设置操作员通用的默认页面、功能与案件字段策略。"""
+    data = _merge_policy_payload(payload)
+    before = {
+        "features": permission_service.get_default_permissions(db),
+        "pages": permission_service.get_default_pages(db),
+        "case_fields": permission_service.get_default_case_fields(db),
+        "case_masked_fields": permission_service.get_default_masked_fields(db),
+        "case_list_limit": permission_service.get_default_list_limit(db),
+    }
     try:
-        features = permission_service.update_default_permissions(db, payload.features)
+        features = (
+            permission_service.update_default_permissions(db, data["features"])
+            if "features" in data
+            else before["features"]
+        )
+        pages = (
+            permission_service.update_default_pages(db, data["pages"])
+            if "pages" in data
+            else before["pages"]
+        )
+        case_fields = (
+            permission_service.update_default_case_fields(db, data["case_fields"])
+            if "case_fields" in data
+            else before["case_fields"]
+        )
+        masked = (
+            permission_service.update_default_masked_fields(db, data["case_masked_fields"])
+            if "case_masked_fields" in data
+            else permission_service.get_default_masked_fields(db)
+        )
+        limit = (
+            permission_service.update_default_list_limit(db, data["case_list_limit"])
+            if "case_list_limit" in data
+            else before["case_list_limit"]
+        )
     except permission_service.PermissionConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    after = {
+        "features": features,
+        "pages": pages,
+        "case_fields": case_fields,
+        "case_masked_fields": masked,
+        "case_list_limit": limit,
+    }
     _audit(
         db,
         request,
         "account.permission.defaults",
-        f"更新操作员默认开放功能（{len(features)} 项）",
-        detail={"before": before, "after": features},
+        f"更新操作员默认策略（页面 {len(pages)} 项、功能 {len(features)} 项、案件字段 {len(case_fields)} 项）",
+        detail={"before": before, "after": after},
     )
-    return {"features": features}
+    return after
 
 
 @router.post("/team/permission-templates", status_code=status.HTTP_201_CREATED)
@@ -136,20 +183,18 @@ def create_permission_template(
     request: Request,
     db: Session = Depends(get_db),
 ) -> dict:
-    """新增权限模板，便于在配置默认/成员权限时一键套用。"""
+    """新增权限模板，便于在默认策略或指定成员权限时一键套用。"""
     try:
-        template = permission_service.create_template(
-            db, payload.name, payload.desc, payload.features
-        )
+        template = permission_service.create_template(db, payload.model_dump())
     except permission_service.PermissionConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     _audit(
         db,
         request,
         "account.template.create",
-        f"新增权限模板「{template['name']}」（{len(template['features'])} 项功能）",
+        f"新增权限模板「{template['name']}」（功能 {len(template['features'])} 项、页面 {len(template['pages'])} 项）",
         entity_id=template["id"],
-        detail={"name": template["name"], "features": template["features"]},
+        detail=template,
     )
     return template
 
@@ -163,7 +208,7 @@ def update_permission_template(
 ) -> dict:
     try:
         template = permission_service.update_template(
-            db, template_id, payload.name, payload.desc, payload.features
+            db, template_id, payload.model_dump()
         )
     except permission_service.PermissionConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -173,9 +218,9 @@ def update_permission_template(
         db,
         request,
         "account.template.update",
-        f"修改权限模板「{template['name']}」（{len(template['features'])} 项功能）",
+        f"修改权限模板「{template['name']}」",
         entity_id=template["id"],
-        detail={"name": template["name"], "features": template["features"]},
+        detail=template,
     )
     return template
 
@@ -208,22 +253,28 @@ def update_member_permissions(
     request: Request,
     db: Session = Depends(get_db),
 ) -> dict:
-    """针对指定操作员设置个性化功能权限（沿用默认或自定义）。"""
+    """管理员为指定非管理员成员设置页面 / 功能 / 案件字段策略。"""
     user = db.get(User, member_id)
     if user is None:
         raise HTTPException(status_code=404, detail="成员不存在")
     display_name = user.display_name
     before = permission_service.user_permission_payload(db, user)
+    data = _merge_policy_payload(payload)
     try:
         info = permission_service.update_user_permissions(
-            db, user, payload.mode, payload.features
+            db, user, payload.mode, data.get("features"), data
         )
     except permission_service.PermissionConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    policy = info["policy"]
     if info["mode"] == "default":
-        summary = f"更新成员「{display_name}」功能权限：沿用默认配置（生效 {len(info['effective'])} 项）"
+        summary = f"更新成员「{display_name}」权限：沿用账户类型默认策略"
     else:
-        summary = f"更新成员「{display_name}」功能权限：自定义开放 {len(info['effective'])} 项"
+        summary = (
+            f"更新成员「{display_name}」权限：单独指定 "
+            f"页面 {len(policy['pages'])} 项、功能 {len(policy['features'])} 项、"
+            f"案件字段 {len(policy['case_fields'])} 项"
+        )
     _audit(
         db,
         request,
@@ -234,19 +285,12 @@ def update_member_permissions(
             "member_id": member_id,
             "username": user.username,
             "before_mode": before["mode"],
-            "before_effective": before["effective"],
+            "before_policy": before["policy"],
             "mode": info["mode"],
-            "custom": info["custom"],
-            "effective": info["effective"],
+            "policy": policy,
         },
     )
-    return {
-        "ok": True,
-        "member_id": user.id,
-        "mode": info["mode"],
-        "custom": info["custom"],
-        "effective": info["effective"],
-    }
+    return {"ok": True, "member_id": user.id, **info}
 
 
 @router.put("/team/{member_id}")
@@ -263,8 +307,7 @@ def update_member(
         before = {
             "name": before_user.display_name,
             "email": before_user.email,
-            "system_role": before_user.role,
-            "roles": ip_service._split_names(before_user.business_roles),
+            "account_type": before_user.role,
             "active": bool(before_user.active),
         }
     try:
@@ -283,13 +326,9 @@ def update_member(
             changes.append(
                 f"邮箱：{before['email'] or '未填写'} → {member['email'] or '未填写'}"
             )
-        if before["system_role"] != member["system_role"]:
+        if before["account_type"] != member["account_type"]:
             changes.append(
-                f"系统角色：{_role_label(before['system_role'])} → {_role_label(member['system_role'])}"
-            )
-        if before["roles"] != member["roles"]:
-            changes.append(
-                f"业务角色：{'、'.join(before['roles']) or '无'} → {'、'.join(member['roles']) or '无'}"
+                f"账户类型：{_account_type_label(before['account_type'])} → {_account_type_label(member['account_type'])}"
             )
         status_changed = before["active"] != bool(member["active"])
         if status_changed:
@@ -488,95 +527,3 @@ def delete_member(
         detail={"username": target_username},
     )
     return {"deleted": name}
-
-
-@router.get("/team/roles")
-def list_roles(db: Session = Depends(get_db)) -> dict:
-    return {"items": ip_service.role_dict(db)}
-
-
-@router.post("/team/roles", status_code=status.HTTP_201_CREATED)
-def create_role(payload: BusinessRoleCreate, db: Session = Depends(get_db)) -> dict:
-    role = ip_service.create_business_role(db, payload)
-    if role is None:
-        raise HTTPException(status_code=409, detail="同名角色已存在")
-    return role
-
-
-@router.put("/team/roles/{role_id}")
-def update_role(role_id: int, payload: BusinessRoleUpdate, db: Session = Depends(get_db)) -> dict:
-    try:
-        role = ip_service.update_business_role(db, role_id, payload)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if role is None:
-        raise HTTPException(status_code=404, detail="角色不存在")
-    return role
-
-
-@router.post("/team/roles/{role_id}/active")
-def set_role_active(role_id: int, payload: dict, db: Session = Depends(get_db)) -> dict:
-    role = ip_service.set_business_role_active(db, role_id, bool(payload.get("active", True)))
-    if role is None:
-        raise HTTPException(status_code=404, detail="角色不存在")
-    return role
-
-
-@router.delete("/team/roles/{role_id}")
-def delete_role(role_id: int, db: Session = Depends(get_db)) -> dict:
-    try:
-        name = ip_service.delete_business_role(db, role_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if name is None:
-        raise HTTPException(status_code=404, detail="角色不存在")
-    return {"deleted": name}
-
-
-# ---- 业务角色下的独立业务人员 ----
-
-@router.post("/team/roles/{role_id}/members", status_code=status.HTTP_201_CREATED)
-def add_role_member(role_id: int, payload: BusinessRoleMemberCreate, db: Session = Depends(get_db)) -> dict:
-    member = ip_service.create_business_role_member(
-        db, role_id,
-        name=payload.name,
-        company=payload.company,
-        department=payload.department,
-        function=payload.function,
-    )
-    if member is None:
-        raise HTTPException(status_code=404, detail="角色不存在")
-    return member
-
-
-@router.put("/team/roles/{role_id}/members/{member_id}")
-def update_role_member(role_id: int, member_id: int, payload: BusinessRoleMemberUpdate, db: Session = Depends(get_db)) -> dict:
-    # role_id 用于前端路由语义，服务层按 member_id 操作
-    member = ip_service.update_business_role_member(
-        db, member_id,
-        name=payload.name,
-        company=payload.company,
-        department=payload.department,
-        function=payload.function,
-    )
-    if member is None:
-        raise HTTPException(status_code=404, detail="成员不存在")
-    return member
-
-
-@router.delete("/team/roles/{role_id}/members/{member_id}")
-def remove_role_member(role_id: int, member_id: int, db: Session = Depends(get_db)) -> dict:
-    name = ip_service.delete_business_role_member(db, member_id)
-    if name is None:
-        raise HTTPException(status_code=404, detail="成员不存在")
-    return {"deleted": name}
-
-
-@router.post("/team/roles/{role_id}/members/sync-from-owners")
-def sync_role_members_from_owners(role_id: int, db: Session = Depends(get_db)) -> dict:
-    """把案件 ip_assets.owner 字段的历史自由文本负责人补录进业务人员表（去重）。"""
-    try:
-        added = ip_service.sync_business_role_members_from_owners(db, role_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"message": f"已从历史案件同步 {added} 位负责人", "added": added}

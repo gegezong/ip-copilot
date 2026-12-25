@@ -456,10 +456,13 @@
       </div>
 
       <div class="table-foot">
-        <span class="muted">{{ footSummary }} · 共 {{ total }} 件</span>
+        <span class="muted">
+          {{ footSummary }} · 共 {{ total }} 件
+          <template v-if="session.caseListLimit > 0">（当前账号最多查看 {{ session.caseListLimit }} 件）</template>
+        </span>
         <TablePager
           :page="page"
-          :page-size="pageSize"
+          :page-size="effectivePageSize"
           :total="total"
           :page-size-options="pageSizeOptions"
           @page-change="go"
@@ -1043,10 +1046,19 @@ const configuredColumns = computed<AssetColumnDef[]>(() => {
   return source;
 });
 
-/** 实际渲染的列表列：完全由系统设置驱动，数量与顺序不固定 */
+const COLUMN_FIELD_ALIAS: Record<string, string> = {
+  patent_no: "application_no",
+  fee_item: "fee_status",
+  rejected_time: "legal_status",
+  review: "legal_status",
+};
+
+/** 实际渲染的列表列：系统设置驱动，并受当前账号的案件字段权限约束 */
 const visibleColumns = computed<AssetColumnDef[]>(() => {
   const configured = configuredColumns.value;
-  const list = configured.filter((col) => col.visible).map((col) => ({ ...col }));
+  const list = configured
+    .filter((col) => col.visible && (col.key.startsWith("cf_") || session.canCaseField(COLUMN_FIELD_ALIAS[col.key] ?? col.key)))
+    .map((col) => ({ ...col }));
   if (hasRejected.value) {
     for (const key of ["rejected_time", "review"]) {
       if (list.some((col) => col.key === key)) continue;
@@ -1301,7 +1313,10 @@ const TYPE_TONES: Record<string, string> = {
 function typeTone(type: string) {
   return TYPE_TONES[type] ?? "tone-mist";
 }
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
+const effectivePageSize = computed(() =>
+  session.caseListLimit > 0 ? Math.min(pageSize.value, session.caseListLimit) : pageSize.value,
+);
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / effectivePageSize.value)));
 
 /** 按分组字段把当前页案件分桶；未开启分组时返回单一组 */
 const displayGroups = computed(() => {
@@ -1324,7 +1339,7 @@ const displayGroups = computed(() => {
 /** 展示序号：跨分组连续编号（本页内），保证与分页序号一致 */
 const rowIndexById = computed(() => {
   const out = new Map<number, number>();
-  let index = (page.value - 1) * pageSize.value;
+  let index = (page.value - 1) * effectivePageSize.value;
   for (const group of displayGroups.value) {
     for (const item of group.items) {
       out.set(item.id, ++index);
@@ -1441,7 +1456,7 @@ async function load() {
       legal_status: filters.legal_status,
       ...dateFilterParams(),
       page: page.value,
-      page_size: pageSize.value,
+      page_size: effectivePageSize.value,
       order_by: sortKey.value,
       order_dir: sortDir.value,
       sort_rules: serializeSortRules(sortRules.value),
@@ -1622,9 +1637,9 @@ const BASE_EXPORT_FIELDS: { key: string; label: string }[] = [
   { key: "note", label: "备注" },
   { key: "document_count", label: "文件数" },
 ];
-/** 导出字段 = 内置字段 + 系统设置中的自定义字段 */
+/** 导出字段 = 内置字段 + 自定义字段，并受账号可见案件字段限制 */
 const exportFieldDefs = computed(() => [
-  ...BASE_EXPORT_FIELDS,
+  ...BASE_EXPORT_FIELDS.filter((item) => session.canCaseField(item.key)),
   ...customColumnDefs.value.map((col) => ({ key: col.key, label: col.label })),
 ]);
 

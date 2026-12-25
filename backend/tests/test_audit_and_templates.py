@@ -92,7 +92,6 @@ def test_account_member_and_permission_audit(client: TestClient) -> None:
             "password": "InitPass123",
             "email": "audit_member@example.com",
             "system_role": "operator",
-            "roles": [],
         },
     )
     assert created.status_code == 201, created.text
@@ -115,7 +114,6 @@ def test_account_member_and_permission_audit(client: TestClient) -> None:
             "name": member["name"],
             "email": member["email"],
             "system_role": "operator",
-            "roles": [],
             "active": False,
         },
     )
@@ -140,14 +138,14 @@ def test_account_member_and_permission_audit(client: TestClient) -> None:
     assert "新增成员「审计成员」" in by_action["account.member.create"]["summary"]
 
     perm_log = by_action["account.permission.update"]
-    assert "自定义开放 2 项" in perm_log["summary"]
+    assert "单独指定" in perm_log["summary"]
     perm_detail = json.loads(perm_log["detail"])
     assert perm_detail["mode"] == "custom"
-    assert perm_detail["effective"] == ["asset_export", "todo_manage"]
+    assert perm_detail["policy"]["features"] == ["asset_export", "todo_manage"]
     assert perm_detail["before_mode"] == "default"
 
     defaults_detail = json.loads(by_action["account.permission.defaults"]["detail"])
-    assert defaults_detail["after"] == ["asset_export"]
+    assert defaults_detail["after"]["features"] == ["asset_export"]
 
     disable_log = by_action["account.member.disable"]
     assert "停用成员「审计成员」" in disable_log["summary"]

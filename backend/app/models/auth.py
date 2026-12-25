@@ -7,7 +7,7 @@ from app.db.base import Base
 
 
 class User(Base):
-    """登录账号：role 为 admin（可写）或 viewer（只读）。"""
+    """登录账号：role 为账户类型 admin（管理员）/ operator（操作员）/ viewer（只读用户）。"""
 
     __tablename__ = "users"
 
@@ -18,8 +18,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="viewer", index=True)
     email: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     job_title: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    business_roles: Mapped[str] = mapped_column(String(256), nullable=False, default="")
-    # 操作员个性化功能权限（JSON 数组文本）；NULL 表示沿用操作员默认配置；管理员与只读用户不使用该字段
+    # 个人细粒度权限策略（JSON 对象文本）；NULL 表示沿用账户类型默认策略
     permissions: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     # 首次登录或管理员重置密码后需强制修改密码
     must_change_password: Mapped[bool] = mapped_column(

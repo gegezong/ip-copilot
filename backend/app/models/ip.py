@@ -16,49 +16,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 
-class TeamMember(Base):
-    __tablename__ = "team_members"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    email: Mapped[str] = mapped_column(String(128), default="")
-    role: Mapped[str] = mapped_column(String(32), default="专利代理师")
-    system_role: Mapped[str] = mapped_column(String(16), default="operator")
-    roles: Mapped[str] = mapped_column(String(256), default="")
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_active: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-
-
-class BusinessRole(Base):
-    __tablename__ = "business_roles"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True)
-    desc: Mapped[str] = mapped_column(String(128), default="")
-    kind: Mapped[str] = mapped_column(String(16), default="internal")
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    builtin: Mapped[bool] = mapped_column(Boolean, default=False)
-
-
-class BusinessRoleMember(Base):
-    """业务角色下挂载的独立业务人员，与系统账号解耦。
-
-    一条业务人员记录只属于一个业务角色（如"案件负责人"角色下挂林悦/陈思远等）。
-    姓名是案件列表负责人候选、筛选下拉、详情页负责人下拉的唯一真相源；
-    历史案件 owner 字段的 DISTINCT 仅作兜底兼容。
-    """
-
-    __tablename__ = "business_role_members"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    role_id: Mapped[int] = mapped_column(Integer, ForeignKey("business_roles.id", ondelete="CASCADE"), index=True)
-    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    company: Mapped[str] = mapped_column(String(64), default="")
-    department: Mapped[str] = mapped_column(String(64), default="")
-    function: Mapped[str] = mapped_column(String(64), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-
-
 class IpAsset(Base):
     __tablename__ = "ip_assets"
 
