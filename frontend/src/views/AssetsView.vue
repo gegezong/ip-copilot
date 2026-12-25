@@ -331,12 +331,12 @@
                   </button>
                 </td>
                 <td
-                  v-else-if="col.key === 'patent_no'"
-                  class="patent-col"
-                  :class="{ 'empty-val': !(item.application_no || item.grant_no) }"
-                  :title="item.application_no || item.grant_no || ''"
+                  v-else-if="col.key === 'grant_no'"
+                  class="grant-col"
+                  :class="{ 'empty-val': !item.grant_no }"
+                  :title="item.grant_no || ''"
                 >
-                  {{ item.application_no || item.grant_no || "–" }}
+                  {{ item.grant_no || "–" }}
                 </td>
                 <td v-else-if="col.key === 'ip_type'" class="type-col">
                   <span class="type-badge" :class="typeTone(item.ip_type)">
@@ -993,7 +993,6 @@ interface AssetColumnDef {
 
 const COLUMN_CLASS_MAP: Record<string, string> = {
   name: "col-name",
-  patent_no: "col-no",
   ip_type: "col-type",
   first_inventor: "col-first-inventor",
   inventors: "col-inventor",
@@ -1025,7 +1024,7 @@ const COLUMN_CLASS_MAP: Record<string, string> = {
 /** 设置数据尚未加载 / 旧缓存缺字段时的首屏兜底列，与后端内置列的默认可见项一致 */
 const FALLBACK_COLUMN_LABELS: [string, string][] = [
   ["name", "知识产权名称"],
-  ["patent_no", "专利号"],
+  ["grant_no", "授权号"],
   ["ip_type", "申请类型"],
   ["first_inventor", "第一发明人"],
   ["inventors", "发明人"],
@@ -1058,7 +1057,6 @@ const configuredColumns = computed<AssetColumnDef[]>(() => {
 });
 
 const COLUMN_FIELD_ALIAS: Record<string, string> = {
-  patent_no: "application_no",
   fee_item: "fee_status",
   rejected_time: "legal_status",
   review: "legal_status",
@@ -2549,9 +2547,9 @@ watch(
   font-size: var(--fs-xs);
 }
 
-/* 专利号列：明确禁用省略号，列宽由 auto 布局随内容撑开完整显示 */
-.data-table th.patent-col,
-.data-table td.patent-col {
+/* 授权号列：明确禁用省略号，列宽由 auto 布局随内容撑开完整显示 */
+.data-table th.grant-col,
+.data-table td.grant-col {
   text-overflow: clip;
   white-space: nowrap;
 }

@@ -44,7 +44,12 @@ def test_settings_asset_columns_crud(client: TestClient) -> None:
     columns = data["asset_columns"]["columns"]
     assert columns[0]["key"] == "name"
     assert columns[0]["fixed"] is True
-    assert any(col["key"] == "patent_no" and col["visible"] for col in columns)
+    # 原「专利号」列已取消，默认第二位改为「授权号」，且不再存在 patent_no 列
+    assert columns[1]["key"] == "grant_no"
+    assert columns[1]["label"] == "授权号"
+    assert columns[1]["visible"] is True
+    assert all(col["key"] != "patent_no" for col in columns)
+    assert sum(1 for col in columns if col["key"] == "grant_no") == 1
 
     # 新增自定义字段 + 开启可选内置列 + 隐藏非固定内置列
     updated = [
@@ -176,3 +181,55 @@ def test_custom_field_type_normalization(client: TestClient) -> None:
     ).json()["columns"]
     assert next(c for c in saved if c["label"] == "授权日")["field_type"] == "date"
     assert next(c for c in saved if c["label"] == "预算")["field_type"] == "text"
+
+
+def test_legacy_patent_no_column_migrates_to_grant_no() -> None:
+    """历史保存的「专利号」列读取时按原位置迁移为「授权号」，且不会重复。"""
+    stored = {
+        "columns": [
+            {"key": "name", "label": "知识产权名称", "visible": True},
+            {"key": "patent_no", "label": "专利号", "visible": True},
+            {"key": "ip_type", "label": "申请类型", "visible": True},
+            {"key": "grant_no", "label": "授权号", "visible": False},
+        ]
+    }
+    columns = settings_service._normalize_asset_columns(stored)["columns"]
+    keys = [col["key"] for col in columns]
+    assert "patent_no" not in keys
+    assert keys.count("grant_no") == 1
+    migrated = columns[keys.index("grant_no")]
+    assert migrated["label"] == "授权号"
+    assert migrated["visible"] is True
+    assert keys[:3] == ["name", "grant_no", "ip_type"]
+
+    # 旧配置里专利号被隐藏、授权号已开启 → 迁移后授权号仍应可见
+    stored["columns"][1]["visible"] = False
+    stored["columns"][3]["visible"] = True
+    columns = settings_service._normalize_asset_columns(stored)["columns"]
+    assert next(col for col in columns if col["key"] == "grant_no")["visible"] is True
+
+
+def test_legacy_patent_no_column_migrates_to_grant_no() -> None:
+    """历史保存的「专利号」列读取时按原位置迁移为「授权号」，且不会重复。"""
+    stored = {
+        "columns": [
+            {"key": "name", "label": "知识产权名称", "visible": True},
+            {"key": "patent_no", "label": "专利号", "visible": True},
+            {"key": "ip_type", "label": "申请类型", "visible": True},
+            {"key": "grant_no", "label": "授权号", "visible": False},
+        ]
+    }
+    columns = settings_service._normalize_asset_columns(stored)["columns"]
+    keys = [col["key"] for col in columns]
+    assert "patent_no" not in keys
+    assert keys.count("grant_no") == 1
+    migrated = columns[keys.index("grant_no")]
+    assert migrated["label"] == "授权号"
+    assert migrated["visible"] is True
+    assert keys[:3] == ["name", "grant_no", "ip_type"]
+
+    # 旧配置里专利号被隐藏、授权号已开启 → 迁移后授权号仍应可见
+    stored["columns"][1]["visible"] = False
+    stored["columns"][3]["visible"] = True
+    columns = settings_service._normalize_asset_columns(stored)["columns"]
+    assert next(col for col in columns if col["key"] == "grant_no")["visible"] is True

@@ -585,7 +585,7 @@ def _clean_field_type(value: object) -> str:
 # 与专利案件列表单元格渲染一一对应；visible=False 的可选内置列可在设置中开启
 BUILTIN_ASSET_COLUMNS: list[dict] = [
     {"key": "name", "label": "知识产权名称", "visible": True, "fixed": True, "builtin": True},
-    {"key": "patent_no", "label": "专利号", "visible": True, "fixed": False},
+    {"key": "grant_no", "label": "授权号", "visible": True, "fixed": False},
     {"key": "ip_type", "label": "申请类型", "visible": True, "fixed": False},
     {"key": "first_inventor", "label": "第一发明人", "visible": True, "fixed": False},
     {"key": "inventors", "label": "发明人", "visible": True, "fixed": False},
@@ -604,7 +604,6 @@ BUILTIN_ASSET_COLUMNS: list[dict] = [
     {"key": "case_no", "label": "案件编号", "visible": False, "fixed": False},
     {"key": "center", "label": "申请中心", "visible": False, "fixed": False},
     {"key": "application_no", "label": "申请号", "visible": False, "fixed": False},
-    {"key": "grant_no", "label": "授权号", "visible": False, "fixed": False},
     {"key": "applicant", "label": "申请人", "visible": False, "fixed": False},
     {"key": "rd_code", "label": "RD编号", "visible": False, "fixed": False},
     {"key": "pledge_status", "label": "是否质押", "visible": False, "fixed": False},
@@ -631,9 +630,26 @@ def _normalize_asset_columns(stored: object) -> dict:
     seen: set[str] = set()
     raw = stored.get("columns") if isinstance(stored, dict) else None
     if isinstance(raw, list):
+        # 历史「专利号」(patent_no) 列已取消：读取时就地映射为新版「授权号」(grant_no) 列，
+        # 沿用原位置，并合并历史授权号列的可见性，避免旧配置丢列或出现重复列。
+        migrated_visible: dict[str, bool] = {}
+        items: list[dict] = []
         for item in raw[:100]:
             if not isinstance(item, dict):
                 continue
+            key = str(item.get("key") or "").strip()
+            if key == "patent_no":
+                migrated_visible["grant_no"] = migrated_visible.get("grant_no", False) or bool(
+                    item.get("visible", True)
+                )
+                items.append({**item, "key": "grant_no", "label": ""})
+            else:
+                if key == "grant_no":
+                    migrated_visible[key] = migrated_visible.get(key, False) or bool(
+                        item.get("visible", True)
+                    )
+                items.append(item)
+        for item in items:
             key = str(item.get("key") or "").strip()
             label = str(item.get("label") or "").strip()[:32]
             if key in by_key and key not in seen:
@@ -642,6 +658,8 @@ def _normalize_asset_columns(stored: object) -> dict:
                 col["builtin"] = True
                 if not col["fixed"]:
                     col["visible"] = bool(item.get("visible", col["visible"]))
+                    if key in migrated_visible:
+                        col["visible"] = migrated_visible[key]
                 result.append(col)
                 seen.add(key)
             elif (

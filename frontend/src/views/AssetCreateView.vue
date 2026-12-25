@@ -40,7 +40,7 @@
 
           <div class="field-row">
             <div class="field">
-              <label>专利号 / 申请号</label>
+              <label>申请号</label>
               <el-input v-model="form.application_no" placeholder="如：CN202410000000.0" clearable />
             </div>
             <div class="field">
