@@ -18,6 +18,9 @@ class AssetCreate(BaseModel):
     grant_no: str = ""
     filed_on: date | None = None
     granted_on: date | None = None
+    # 状态驱动的事件日期：驳回通知日期 / 终止失效日期
+    rejected_on: date | None = None
+    terminated_on: date | None = None
     rd_code: str = ""
     pledge_status: str = "否"
     due_on: date | None = None
@@ -48,6 +51,8 @@ class AssetUpdate(BaseModel):
     grant_no: str | None = None
     filed_on: date | None = None
     granted_on: date | None = None
+    rejected_on: date | None = None
+    terminated_on: date | None = None
     rd_code: str | None = None
     pledge_status: str | None = None
     template_id: int | None = None

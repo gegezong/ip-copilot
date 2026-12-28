@@ -33,6 +33,9 @@ class IpAsset(Base):
     grant_no: Mapped[str] = mapped_column(String(128), default="")
     filed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     granted_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # 状态驱动的事件日期：驳回非终态（可复审恢复），终止/失效为终态，二者分开记录
+    rejected_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    terminated_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     stage: Mapped[str] = mapped_column(String(32), default="撰写中", index=True)
     legal_status: Mapped[str] = mapped_column(String(32), default="未提交", index=True)
     template_id: Mapped[int | None] = mapped_column(

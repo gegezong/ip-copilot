@@ -57,6 +57,8 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "date": ("缴费日", "缴费日期"),
     "filed_on": ("申请日", "申请日期"),
     "granted_on": ("授权日", "授权日期"),
+    "rejected_on": ("驳回通知日期", "驳回日期"),
+    "terminated_on": ("终止日期", "失效日期", "终止失效日期"),
     "due_on": ("截止日", "下一截止日期", "期限"),
     "name": ("名称",),
 }

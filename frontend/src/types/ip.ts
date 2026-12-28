@@ -24,6 +24,8 @@ export interface AssetBrief {
   grant_no: string;
   filed_on: string | null;
   granted_on: string | null;
+  rejected_on: string | null;
+  terminated_on: string | null;
   due_on: string | null;
   due_label: string;
   days_left: number | null;
@@ -614,6 +616,8 @@ export interface AssetCreateInput {
   grant_no?: string;
   filed_on?: string | null;
   granted_on?: string | null;
+  rejected_on?: string | null;
+  terminated_on?: string | null;
   rd_code?: string;
   pledge_status?: string;
   due_on?: string | null;

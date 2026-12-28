@@ -135,6 +135,14 @@
             </div>
           </div>
 
+          <div class="lifecycle-note" :class="{ 'is-event': !!eventDateField }">
+            <AppIcon name="info" :size="15" />
+            <div>
+              <strong>当前法律状态：{{ effectiveLegalStatus }}</strong>
+              <p>{{ eventDateHint }}</p>
+            </div>
+          </div>
+
           <div class="field-row">
             <div class="field">
               <label>申请日</label>
@@ -155,6 +163,39 @@
                 placeholder="选择日期"
                 style="width: 100%"
               />
+            </div>
+          </div>
+
+          <div v-if="eventDateField" class="field-row event-date-row">
+            <div class="field">
+              <label>
+                {{ eventDateField === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期" }}
+                <span class="required">*</span>
+              </label>
+              <el-date-picker
+                v-model="eventDateValue"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择日期"
+                style="width: 100%"
+              />
+              <span class="field-hint">
+                {{
+                  eventDateField === "rejected_on"
+                    ? "收到驳回通知书之日，复审恢复后保留为历史节点"
+                    : "撤回、放弃、终止或保护期届满之日；保存后停止年费提醒"
+                }}
+              </span>
+            </div>
+            <div class="field">
+              <label>字段说明</label>
+              <p class="field-hint fee-hint">
+                {{
+                  eventDateField === "rejected_on"
+                    ? "驳回不属于终态，答复 / 复审类期限仍会正常提醒；可在流程中发起复审恢复。"
+                    : "法律状态决定该字段的含义；填写后不会自动改变法律状态，避免覆盖公示口径。"
+                }}
+              </p>
             </div>
           </div>
 
@@ -430,6 +471,7 @@ import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import type { AssetCreateInput } from "@/types/ip";
 import { formatInventors, formatSize, splitInventors } from "@/utils/format";
+import { lifecycleDateField, lifecycleDateHint } from "@/utils/lifecycle";
 import { useBackLink } from "@/utils/breadcrumb";
 
 const router = useRouter();
@@ -480,8 +522,10 @@ const form = reactive({
   agency: "",
   pledge_status: "否",
   rd_code: "",
-  filed_on: "" as string,
-  granted_on: "" as string,
+  filed_on: "" as string | null,
+  granted_on: "" as string | null,
+  rejected_on: "" as string | null,
+  terminated_on: "" as string | null,
   fee_due: "" as string,
   fee_amount: 0 as number,
   fee_status: "",
@@ -494,6 +538,22 @@ const form = reactive({
 });
 
 const submitStage = computed(() => form.stage || "撰写中");
+const effectiveLegalStatus = computed(() =>
+  form.legal_status || settingsStore.settings?.workflow_policy?.stage_status_map?.[form.stage] || "未提交",
+);
+const eventDateField = computed(() =>
+  lifecycleDateField(form.legal_status, settingsStore.settings?.lifecycle_date_rules),
+);
+const eventDateHint = computed(() =>
+  lifecycleDateHint(form.legal_status, settingsStore.settings?.lifecycle_date_rules),
+);
+const eventDateValue = computed({
+  get: () => (eventDateField.value === "rejected_on" ? form.rejected_on : form.terminated_on),
+  set: (value: string | null) => {
+    if (eventDateField.value === "rejected_on") form.rejected_on = value;
+    else if (eventDateField.value === "terminated_on") form.terminated_on = value;
+  },
+});
 
 // 有二级公司的公司必须指定申请中心：默认取第一项；切到其它公司时清掉误选的中心代码
 watch(
@@ -647,6 +707,18 @@ function validateForm(requireAll: boolean): string {
   if (form.fee_due && form.filed_on && form.fee_due < form.filed_on) {
     return "年费缴纳截止日不能早于申请日";
   }
+  const eventKey = eventDateField.value;
+  const eventValue = eventDateValue.value;
+  const eventLabel = eventKey === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期";
+  if (requireAll && eventKey && !eventValue) {
+    return `请填写${eventLabel}`;
+  }
+  if (eventValue && form.filed_on && eventValue < form.filed_on) {
+    return `${eventLabel}不能早于申请日`;
+  }
+  if (eventKey === "terminated_on" && eventValue && form.granted_on && eventValue < form.granted_on) {
+    return "终止 / 失效日期不能早于授权日期";
+  }
   return "";
 }
 
@@ -665,6 +737,8 @@ function buildPayload(draft: boolean): AssetCreateInput {
     grant_no: form.grant_no.trim(),
     filed_on: form.filed_on || null,
     granted_on: form.granted_on || null,
+    rejected_on: eventDateField.value === "rejected_on" ? form.rejected_on || null : null,
+    terminated_on: eventDateField.value === "terminated_on" ? form.terminated_on || null : null,
     rd_code: form.rd_code.trim(),
     pledge_status: form.pledge_status,
     due_on: form.due_on || null,
@@ -825,6 +899,52 @@ function saveDraft() {
   padding: 7px 10px;
   border-radius: 8px;
   background: var(--surface-soft);
+}
+
+.lifecycle-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+
+.lifecycle-note :deep(svg) {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.lifecycle-note strong {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.lifecycle-note p {
+  margin: 3px 0 0;
+}
+
+.lifecycle-note.is-event {
+  border-color: #d8c39b;
+  background: #fdf8ef;
+}
+
+.lifecycle-note.is-event :deep(svg) {
+  color: #a9762c;
+}
+
+.event-date-row {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px solid #ead9b8;
+  border-radius: 10px;
+  background: #fffcf6;
 }
 
 .tpl-option {

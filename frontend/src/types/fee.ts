@@ -5,7 +5,7 @@ export type FeeType =
   | "商标注册费"
   | "其他费用";
 
-export type FeeStatus = "待缴费" | "已缴费" | "已逾期";
+export type FeeStatus = "待缴费" | "已缴费" | "已逾期" | "已终止";
 
 export interface FeeRecord {
   id: number;

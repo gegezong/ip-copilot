@@ -381,6 +381,12 @@
                 <td v-else-if="col.key === 'granted_on'" class="date-col" :class="{ 'empty-val': !item.granted_on }">
                   {{ formatDate(item.granted_on) }}
                 </td>
+                <td v-else-if="col.key === 'rejected_on'" class="date-col" :class="{ 'empty-val': !item.rejected_on }">
+                  {{ formatDate(item.rejected_on) }}
+                </td>
+                <td v-else-if="col.key === 'terminated_on'" class="date-col" :class="{ 'empty-val': !item.terminated_on }">
+                  {{ formatDate(item.terminated_on) }}
+                </td>
                 <td v-else-if="col.key === 'legal_status'" class="legal-col">
                   <span class="legal-badge" :style="legalBadgeStyle(item.legal_status)">
                     {{ item.legal_status }}
@@ -736,6 +742,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { useSessionStore } from "@/stores/session";
 import type { AssetBrief, BatchTransitionResult, TransitionAction } from "@/types/ip";
 import { formatDate, formatInventors, formatMoney } from "@/utils/format";
+import { lifecycleDateField } from "@/utils/lifecycle";
 import {
   effectiveConditions,
   emptyViewFilter,
@@ -824,6 +831,8 @@ const ASSET_SORT_FIELDS: SortFieldDef[] = [
   { value: "name", label: "知识产权名称", kind: "text" },
   { value: "filed_on", label: "申请日期", kind: "date" },
   { value: "granted_on", label: "授权日期", kind: "date" },
+  { value: "rejected_on", label: "驳回通知日期", kind: "date" },
+  { value: "terminated_on", label: "终止 / 失效日期", kind: "date" },
   { value: "grant_no", label: "授权号", kind: "text" },
   { value: "stage", label: "案件阶段", kind: "option" },
   { value: "legal_status", label: "法律状态", kind: "option" },
@@ -843,6 +852,8 @@ const ASSET_FILTER_FIELDS: FilterFieldDef[] = [
   { value: "grant_no", label: "授权号" },
   { value: "filed_on", label: "申请日期", kind: "date" },
   { value: "granted_on", label: "授权日期", kind: "date" },
+  { value: "rejected_on", label: "驳回通知日期", kind: "date" },
+  { value: "terminated_on", label: "终止 / 失效日期", kind: "date" },
   { value: "due_on", label: "下一截止日期", kind: "date" },
   { value: "note", label: "备注" },
 ];
@@ -979,7 +990,21 @@ const canSelectMode = computed(
     session.can("asset_export"),
 );
 // 驳回状态的案件才显示「驳回通知时间 / 是否复审」两列
-const hasRejected = computed(() => items.value.some((item) => item.stage.includes("驳回")));
+const hasRejected = computed(
+  () =>
+    items.value.some((item) => item.stage.includes("驳回")) ||
+    items.value.some((item) =>
+      lifecycleDateField(item.legal_status, settingsStore.settings?.lifecycle_date_rules) ===
+      "rejected_on",
+    ),
+);
+const hasTerminated = computed(() =>
+  items.value.some(
+    (item) =>
+      lifecycleDateField(item.legal_status, settingsStore.settings?.lifecycle_date_rules) ===
+      "terminated_on",
+  ),
+);
 
 interface AssetColumnDef {
   key: string;
@@ -1002,6 +1027,8 @@ const COLUMN_CLASS_MAP: Record<string, string> = {
   owner: "col-owner",
   filed_on: "col-date",
   granted_on: "col-date",
+  rejected_on: "col-date",
+  terminated_on: "col-date",
   legal_status: "col-legal",
   fee_due: "col-date",
   fee_amount: "col-fee",
@@ -1034,6 +1061,8 @@ const FALLBACK_COLUMN_LABELS: [string, string][] = [
   ["owner", "负责人"],
   ["filed_on", "受理日期"],
   ["granted_on", "授权日期"],
+  ["rejected_on", "驳回通知日期"],
+  ["terminated_on", "终止 / 失效日期"],
   ["legal_status", "法律状态"],
   ["fee_due", "缴费日期"],
   ["fee_amount", "缴费金额"],
@@ -1058,8 +1087,6 @@ const configuredColumns = computed<AssetColumnDef[]>(() => {
 
 const COLUMN_FIELD_ALIAS: Record<string, string> = {
   fee_item: "fee_status",
-  rejected_time: "legal_status",
-  review: "legal_status",
 };
 
 /** 实际渲染的列表列：系统设置驱动，并受当前账号的案件字段权限约束 */
@@ -1068,21 +1095,22 @@ const visibleColumns = computed<AssetColumnDef[]>(() => {
   const list = configured
     .filter((col) => col.visible && (col.key.startsWith("cf_") || session.canCaseField(COLUMN_FIELD_ALIAS[col.key] ?? col.key)))
     .map((col) => ({ ...col }));
-  if (hasRejected.value) {
-    for (const key of ["rejected_time", "review"]) {
-      if (list.some((col) => col.key === key)) continue;
-      const base = configured.find((col) => col.key === key);
-      const def: AssetColumnDef = {
-        key,
-        label: base?.label ?? (key === "rejected_time" ? "驳回通知时间" : "是否复审"),
-        visible: true,
-        fixed: false,
-        colClass: COLUMN_CLASS_MAP[key],
-      };
-      const noteIndex = list.findIndex((col) => col.key === "note");
-      if (noteIndex >= 0) list.splice(noteIndex, 0, def);
-      else list.push(def);
-    }
+  const dynamicKeys: string[] = [];
+  if (hasRejected.value) dynamicKeys.push("rejected_on");
+  if (hasTerminated.value) dynamicKeys.push("terminated_on");
+  for (const key of dynamicKeys) {
+    if (!session.canCaseField(key) || list.some((col) => col.key === key)) continue;
+    const base = configured.find((col) => col.key === key);
+    const def: AssetColumnDef = {
+      key,
+      label: base?.label ?? (key === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期"),
+      visible: true,
+      fixed: false,
+      colClass: COLUMN_CLASS_MAP[key] ?? "col-date",
+    };
+    const noteIndex = list.findIndex((col) => col.key === "note");
+    if (noteIndex >= 0) list.splice(noteIndex, 0, def);
+    else list.push(def);
   }
   return list;
 });
@@ -1107,6 +1135,8 @@ function builtinTextValue(item: AssetBrief, key: string): string {
     case "center": return item.center;
     case "rd_code": return item.rd_code;
     case "pledge_status": return item.pledge_status;
+    case "rejected_on": return formatDate(item.rejected_on);
+    case "terminated_on": return formatDate(item.terminated_on);
     case "due_on": return formatDate(item.due_on);
     case "fee_status": return item.fee_status;
     case "document_count": return String(item.document_count ?? 0);
@@ -1651,6 +1681,8 @@ const BASE_EXPORT_FIELDS: { key: string; label: string }[] = [
   { key: "owner", label: "负责人" },
   { key: "filed_on", label: "申请日" },
   { key: "granted_on", label: "授权日" },
+  { key: "rejected_on", label: "驳回通知日期" },
+  { key: "terminated_on", label: "终止 / 失效日期" },
   { key: "application_no", label: "申请号" },
   { key: "grant_no", label: "授权号" },
   { key: "fee_amount", label: "年费金额（元）" },

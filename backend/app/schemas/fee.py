@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 FeeTypeValue = Literal["专利年费", "专利授权费", "软著登记费", "商标注册费", "其他费用"]
-FeeStatusValue = Literal["待缴费", "已缴费"]
+FeeStatusValue = Literal["待缴费", "已缴费", "已终止"]
 
 
 class FeeRecordCreate(BaseModel):

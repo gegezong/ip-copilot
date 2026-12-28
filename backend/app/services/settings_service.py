@@ -85,6 +85,28 @@ DEFAULT_DICTS: dict[str, list[tuple[str, str, str, str]]] = {
     ],
 }
 
+# 状态驱动的事件日期：驳回与终止/失效分开落点，避免复审恢复后字段语义错位
+REJECTED_LEGAL_STATUS = "驳回"
+TERMINAL_LEGAL_STATUSES: frozenset[str] = frozenset(
+    {"视为撤回", "主动撤回", "放弃", "未缴年费终止", "期限届满终止", "无效"}
+)
+LIFECYCLE_DATE_RULES: dict[str, list[str]] = {
+    "rejected_on": [REJECTED_LEGAL_STATUS],
+    "terminated_on": sorted(TERMINAL_LEGAL_STATUSES),
+}
+# 案件进入驳回 / 终态后自动关闭年费提醒写入期限备注，供费用台账识别为「已终止」而非「已缴费」
+LIFECYCLE_CLOSE_NOTE = "法律状态自动关闭"
+
+
+def lifecycle_date_field(legal_status: str) -> str:
+    """按法律状态返回对应的事件日期字段；普通状态返回空串。"""
+    if legal_status == REJECTED_LEGAL_STATUS:
+        return "rejected_on"
+    if legal_status in TERMINAL_LEGAL_STATUSES:
+        return "terminated_on"
+    return ""
+
+
 ANNUAL_FEE_KEY = "annual_fee_rule"
 DEFAULT_ANNUAL_FEE = {
     "enabled": True,
@@ -610,8 +632,8 @@ BUILTIN_ASSET_COLUMNS: list[dict] = [
     {"key": "due_on", "label": "下一截止日期", "visible": False, "fixed": False},
     {"key": "fee_status", "label": "年费状态", "visible": False, "fixed": False},
     {"key": "document_count", "label": "文件数", "visible": False, "fixed": False},
-    {"key": "rejected_time", "label": "驳回通知时间", "visible": False, "fixed": False},
-    {"key": "review", "label": "是否复审", "visible": False, "fixed": False},
+    {"key": "rejected_on", "label": "驳回通知日期", "visible": False, "fixed": False},
+    {"key": "terminated_on", "label": "终止 / 失效日期", "visible": False, "fixed": False},
 ]
 for _builtin_col in BUILTIN_ASSET_COLUMNS:
     _builtin_col["builtin"] = True
@@ -630,24 +652,25 @@ def _normalize_asset_columns(stored: object) -> dict:
     seen: set[str] = set()
     raw = stored.get("columns") if isinstance(stored, dict) else None
     if isinstance(raw, list):
-        # 历史「专利号」(patent_no) 列已取消：读取时就地映射为新版「授权号」(grant_no) 列，
-        # 沿用原位置，并合并历史授权号列的可见性，避免旧配置丢列或出现重复列。
+        # 历史列就地迁移：
+        # - 「专利号」(patent_no) → 「授权号」(grant_no)
+        # - 「驳回通知时间」(rejected_time) → 「驳回通知日期」(rejected_on)
+        # 均沿用原位置，并合并新版同名列的可见性，避免旧配置丢列或出现重复列；
+        # 占位列 review（是否复审）在模型层无对应字段，读取时自动忽略。
+        legacy_map = {"patent_no": "grant_no", "rejected_time": "rejected_on"}
         migrated_visible: dict[str, bool] = {}
         items: list[dict] = []
         for item in raw[:100]:
             if not isinstance(item, dict):
                 continue
             key = str(item.get("key") or "").strip()
-            if key == "patent_no":
-                migrated_visible["grant_no"] = migrated_visible.get("grant_no", False) or bool(
+            if key in legacy_map or key in ("grant_no", "rejected_on"):
+                target = legacy_map.get(key, key)
+                migrated_visible[target] = migrated_visible.get(target, False) or bool(
                     item.get("visible", True)
                 )
-                items.append({**item, "key": "grant_no", "label": ""})
+                items.append({**item, "key": target, "label": ""})
             else:
-                if key == "grant_no":
-                    migrated_visible[key] = migrated_visible.get(key, False) or bool(
-                        item.get("visible", True)
-                    )
                 items.append(item)
         for item in items:
             key = str(item.get("key") or "").strip()
@@ -1285,6 +1308,7 @@ def get_settings(session: Session) -> dict:
         "todo_rules": get_todo_rules(session),
         "lifecycle_chart": get_lifecycle_chart(session),
         "asset_columns": get_asset_columns(session),
+        "lifecycle_date_rules": LIFECYCLE_DATE_RULES,
     }
 
 

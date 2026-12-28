@@ -276,6 +276,7 @@
                       <button class="row-action" type="button" @click="openDetail(row)">详情</button>
                       <button class="row-action" type="button" @click="openEdit(row)">编辑</button>
                       <button
+                        v-if="row.status !== '已终止'"
                         class="row-action"
                         :class="row.status === '已缴费' ? 'row-action-muted' : 'row-action-pay'"
                         type="button"
@@ -534,7 +535,12 @@
         <span class="dialog-footer">
           <button class="btn btn-ghost" type="button" @click="detailVisible = false">关闭</button>
           <button v-if="canManage" class="btn btn-ghost" type="button" @click="editFromDetail">编辑</button>
-          <button v-if="canManage" class="btn btn-primary" type="button" @click="togglePaid(selectedRow)">
+          <button
+            v-if="canManage && selectedRow?.status !== '已终止'"
+            class="btn btn-primary"
+            type="button"
+            @click="togglePaid(selectedRow)"
+          >
             {{ selectedRow?.status === "已缴费" ? "撤销缴费" : "确认缴费" }}
           </button>
         </span>
@@ -648,6 +654,7 @@ const STATUS_COLORS: Record<FeeStatus, string> = {
   待缴费: "#c28a53",
   已缴费: "#2e5b45",
   已逾期: "#b4544a",
+  已终止: "#8f8a80",
 };
 
 const loading = ref(true);
@@ -697,6 +704,7 @@ function feeTypeIcon(type: string): string {
 function statusClass(status: FeeStatus): string {
   if (status === "已缴费") return "status-paid";
   if (status === "已逾期") return "status-overdue";
+  if (status === "已终止") return "status-terminated";
   return "status-pending";
 }
 
@@ -773,7 +781,7 @@ const filteredRows = computed(() => {
 
 const feeValueOptions = computed<Record<string, string[]>>(() => ({
   fee_type: feeTypes.value,
-  status: ["待缴费", "已缴费", "已逾期"],
+  status: ["待缴费", "已缴费", "已逾期", "已终止"],
   department: departmentOptions.value,
 }));
 
@@ -894,10 +902,14 @@ function resetAllFilters() {
 // 汇总指标与图表数据
 // ---------------------------------------------------------------------------
 const totalPayable = computed(() =>
-  filteredRows.value.filter((row) => row.status !== "已缴费").reduce((sum, row) => sum + row.payable, 0),
+  filteredRows.value
+    .filter((row) => row.status !== "已缴费" && row.status !== "已终止")
+    .reduce((sum, row) => sum + row.payable, 0),
 );
 const totalSaved = computed(() => filteredRows.value.reduce((sum, row) => sum + row.saved_amount, 0));
-const unpaidCount = computed(() => filteredRows.value.filter((row) => row.status !== "已缴费").length);
+const unpaidCount = computed(
+  () => filteredRows.value.filter((row) => row.status !== "已缴费" && row.status !== "已终止").length,
+);
 const overdueCount = computed(() => filteredRows.value.filter((row) => row.status === "已逾期").length);
 const paidCount = computed(() => filteredRows.value.filter((row) => row.status === "已缴费").length);
 const savingRate = computed(() => {
@@ -930,11 +942,12 @@ const typeDistribution = computed(() => {
 });
 
 const statusDistribution = computed(() => {
-  const statuses: FeeStatus[] = ["待缴费", "已缴费", "已逾期"];
+  const statuses: FeeStatus[] = ["待缴费", "已缴费", "已逾期", "已终止"];
   const classes: Record<FeeStatus, string> = {
     待缴费: "status-bar-pending",
     已缴费: "status-bar-paid",
     已逾期: "status-bar-overdue",
+    已终止: "status-bar-terminated",
   };
   const total = filteredRows.value.length;
   return statuses.map((name) => {
@@ -1813,6 +1826,7 @@ onBeforeUnmount(() => {
 .status-bar-pending { background: #c28a53; }
 .status-bar-paid { background: var(--primary); }
 .status-bar-overdue { background: var(--red-ink); }
+.status-bar-terminated { background: #9a968f; }
 .status-bar-chart { height: 150px; margin-top: 12px; }
 .status-summary-note { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line-soft); color: var(--muted-strong); font-size: var(--fs-2xs); line-height: 1.5; }
 .dept-rank-list { display: flex; flex-direction: column; gap: 11px; margin-top: 14px; max-height: 172px; overflow: auto; padding-right: 4px; scrollbar-width: thin; }
@@ -1902,6 +1916,7 @@ onBeforeUnmount(() => {
 .status-pill.status-pending { background: var(--amber); color: var(--amber-ink); }
 .status-pill.status-paid { background: var(--primary-soft); color: var(--primary); }
 .status-pill.status-overdue { background: var(--red); color: var(--red-ink); }
+.status-pill.status-terminated { background: var(--gray); color: var(--muted-strong); }
 .row-actions { display: flex; flex-wrap: nowrap; gap: 4px; }
 .row-action { padding: 3px 7px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--primary); font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; white-space: nowrap; transition: background .15s ease; }
 .row-action:hover { background: var(--primary-soft); }

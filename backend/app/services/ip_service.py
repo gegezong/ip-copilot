@@ -224,6 +224,8 @@ def _asset_brief(asset: IpAsset, doc_count: int = 0) -> dict:
         "grant_no": asset.grant_no,
         "filed_on": asset.filed_on,
         "granted_on": asset.granted_on,
+        "rejected_on": asset.rejected_on,
+        "terminated_on": asset.terminated_on,
         "due_on": asset.due_on,
         "due_label": label,
         "days_left": days,
@@ -298,6 +300,8 @@ def _fee_map(
 ASSET_DATE_FIELDS = {
     "filed_on": IpAsset.filed_on,
     "granted_on": IpAsset.granted_on,
+    "rejected_on": IpAsset.rejected_on,
+    "terminated_on": IpAsset.terminated_on,
     "fee_due": None,  # 特殊处理：来自 Deadline 表（kind=年费缴纳）
 }
 
@@ -314,6 +318,8 @@ ASSET_ORDER_FIELDS = {
     "owner": IpAsset.owner,
     "filed_on": IpAsset.filed_on,
     "granted_on": IpAsset.granted_on,
+    "rejected_on": IpAsset.rejected_on,
+    "terminated_on": IpAsset.terminated_on,
     "due_on": IpAsset.due_on,
 }
 
@@ -370,6 +376,8 @@ VIEW_FILTER_FIELDS = {
     "due_on": IpAsset.due_on,
     "filed_on": IpAsset.filed_on,
     "granted_on": IpAsset.granted_on,
+    "rejected_on": IpAsset.rejected_on,
+    "terminated_on": IpAsset.terminated_on,
     "note": IpAsset.note,
 }
 
@@ -1036,6 +1044,69 @@ def _template_groups(nodes: list[dict]) -> list[dict]:
     return groups
 
 
+LIFECYCLE_CLOSE_NOTE = settings_service.LIFECYCLE_CLOSE_NOTE
+FEE_DEADLINE_KINDS_ON_TERMINAL = ("年费缴纳", "官费缴纳")
+
+
+def _validate_lifecycle_dates(
+    *,
+    filed_on: date | None,
+    granted_on: date | None,
+    rejected_on: date | None,
+    terminated_on: date | None,
+    legal_status: str = "",
+) -> None:
+    """校验事件日期顺序与当前生效态；驳回后可复审恢复，因此驳回日期保留为历史节点。"""
+    if rejected_on and filed_on and rejected_on < filed_on:
+        raise ValueError("驳回通知日期不能早于申请日")
+    if terminated_on:
+        if filed_on and terminated_on < filed_on:
+            raise ValueError("终止 / 失效日期不能早于申请日")
+        if granted_on and terminated_on < granted_on:
+            raise ValueError("终止 / 失效日期不能早于授权日期")
+        if legal_status == settings_service.REJECTED_LEGAL_STATUS:
+            raise ValueError("当前法律状态为「驳回」，请清空终止 / 失效日期或先变更法律状态")
+
+
+def _apply_lifecycle_effect(session: Session, asset: IpAsset, operator: str = "") -> int:
+    """驳回 / 终态生效闭环：关闭未完成的缴费类期限与提醒待办，历史记录不硬删。
+
+    - 驳回态：只停年费类提醒，答复 / 复审类期限继续有效；
+    - 终态（视为撤回、主动撤回、放弃、未缴年费终止、期限届满终止、无效，或已归档阶段）：
+      关闭所有缴费类期限与逾期提醒待办。
+    """
+    from app.services import fee_service
+
+    # 注意：CLOSED_STAGES 含「已授权」，授权案件仍维持有效、需继续缴年费，不能视为终态
+    terminal = (
+        asset.stage in ("已驳回", "已失效")
+        or asset.legal_status in settings_service.TERMINAL_LEGAL_STATUSES
+    )
+    rejected = asset.legal_status == settings_service.REJECTED_LEGAL_STATUS
+    if not (terminal or rejected):
+        return 0
+    kinds = FEE_DEADLINE_KINDS_ON_TERMINAL if terminal else ("年费缴纳",)
+    deadlines = session.scalars(
+        select(Deadline).where(
+            Deadline.asset_id == asset.id,
+            Deadline.kind.in_(kinds),
+            Deadline.status != "已完成",
+        )
+    ).all()
+    closed = 0
+    for item in deadlines:
+        item.status = "已完成"
+        item.note = f"{LIFECYCLE_CLOSE_NOTE}：{asset.legal_status}"
+        fee_service.sync_fee_from_deadline(session, item)
+        todo_service.close_deadline_todos(session, item.id, operator=operator or "system")
+        closed += 1
+    if terminal:
+        closed += todo_service.close_overdue_todos(
+            session, asset.id, operator=operator or "system"
+        )
+    return closed
+
+
 def create_asset(session: Session, payload: AssetCreate) -> dict:
     year = date.today().year
     prefix = f"PAT-{year}-"
@@ -1058,6 +1129,18 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
     first_inventor = (payload.first_inventor or "").strip() or _first_name(inventors)
     due_on = payload.due_on or payload.fee_due
     stage = payload.stage or "撰写中"
+    legal_status = (
+        _validate_legal_status(session, payload.legal_status)
+        if payload.legal_status
+        else settings_service.resolve_legal_status(session, stage, "未提交")
+    )
+    _validate_lifecycle_dates(
+        filed_on=payload.filed_on,
+        granted_on=payload.granted_on,
+        rejected_on=payload.rejected_on,
+        terminated_on=payload.terminated_on,
+        legal_status=legal_status,
+    )
     asset = IpAsset(
         case_no=case_no,
         name=payload.name,
@@ -1073,17 +1156,15 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
         grant_no=payload.grant_no,
         filed_on=payload.filed_on,
         granted_on=payload.granted_on,
+        rejected_on=payload.rejected_on,
+        terminated_on=payload.terminated_on,
         rd_code=payload.rd_code,
         pledge_status=payload.pledge_status or "否",
         due_on=due_on,
         note=payload.note,
         stage=stage,
         # 法律状态与阶段解耦：显式指定优先，否则按阶段带出建议值
-        legal_status=(
-            _validate_legal_status(session, payload.legal_status)
-            if payload.legal_status
-            else settings_service.resolve_legal_status(session, stage, "未提交")
-        ),
+        legal_status=legal_status,
         template_id=template_id,
     )
     session.add(asset)
@@ -1103,6 +1184,7 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
         from app.services import fee_service
 
         fee_service.create_fee_from_deadline(session, fee_deadline, asset)
+    _apply_lifecycle_effect(session, asset)
     session.add(
         Activity(
             asset_id=asset.id,
@@ -1199,6 +1281,26 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
             changes.append(f"{label}：{old_val or '空'} → {new_val}")
             setattr(asset, date_field, new_val)
 
+    # 事件日期允许显式传 null 清空（如驳回后复审恢复、误填终止日期后撤销）
+    for date_field, label in (
+        ("rejected_on", "驳回通知日期"),
+        ("terminated_on", "终止 / 失效日期"),
+    ):
+        if date_field in payload.model_fields_set:
+            new_val = getattr(payload, date_field)
+            old_val = getattr(asset, date_field)
+            if old_val != new_val:
+                changes.append(f"{label}：{old_val or '空'} → {new_val or '空'}")
+                setattr(asset, date_field, new_val)
+
+    _validate_lifecycle_dates(
+        filed_on=asset.filed_on,
+        granted_on=asset.granted_on,
+        rejected_on=asset.rejected_on,
+        terminated_on=asset.terminated_on,
+        legal_status=asset.legal_status,
+    )
+
     if payload.note is not None and payload.note != asset.note:
         changes.append("备注已更新")
         asset.note = payload.note
@@ -1240,6 +1342,8 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
         else:
             fee_service.sync_fee_from_deadline(session, fee)
         changes.append("年费信息变更")
+
+    _apply_lifecycle_effect(session, asset)
 
     if changes:
         session.add(
@@ -1589,6 +1693,7 @@ def apply_transition(
                 "transition_due": payload.due_on,
             },
         )
+    _apply_lifecycle_effect(session, asset, operator=operator)
     session.commit()
     return get_asset(session, asset.id)
 

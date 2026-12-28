@@ -145,4 +145,5 @@ export interface SystemSettings {
   todo_rules?: import("@/types/todo").TodoRulesConfig;
   lifecycle_chart?: LifecycleChartConfig;
   asset_columns?: AssetColumnsConfig;
+  lifecycle_date_rules?: Record<string, string[]>;
 }

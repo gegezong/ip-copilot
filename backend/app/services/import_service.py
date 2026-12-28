@@ -50,6 +50,7 @@ KNOWN_EXCEL_HEADERS = {
     "第一发明人", "提供人", "发明人", "申请人", "当前进展", "申请状态",
     "提交代理时间", "研发线", "公司", "所属公司", "负责人", "案件阶段",
     "法律状态", "缴费金额", "费用项目", "驳回通知时间", "是否复审",
+    "驳回通知日期", "驳回日期", "终止日期", "失效日期", "终止 / 失效日期",
 }
 
 
@@ -193,6 +194,8 @@ def _parse_row(
     raw_type = _field(row, "类别", "类型", "专利类型")
     filed_on = _date(row, "受理日期", "受理时间", "申请日", "申请日期")
     granted_on = _date(row, "授权日期", "授权日")
+    rejected_on = _date(row, "驳回通知时间", "驳回通知日期", "驳回日期")
+    terminated_on = _date(row, "终止 / 失效日期", "终止日期", "失效日期")
     agency = _field(row, "专利事务所", "代理机构", "代理公司")
     raw_center = _field(row, "申请中心", "所属中心")
     note = _field(row, "备注")
@@ -260,6 +263,8 @@ def _parse_row(
         "stage": stage,
         "filed_on": _iso(filed_on),
         "granted_on": _iso(granted_on),
+        "rejected_on": _iso(rejected_on),
+        "terminated_on": _iso(terminated_on),
         "agency": agency,
         "fee_due": _iso(fee_on),
         "fee_verified": fee_verified,
@@ -484,6 +489,8 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
                     "grant_no": patent_no,
                     "filed_on": parse_date(item.get("filed_on")),
                     "granted_on": parse_date(item.get("granted_on")),
+                    "rejected_on": parse_date(item.get("rejected_on")),
+                    "terminated_on": parse_date(item.get("terminated_on")),
                     "note": text(item.get("note")),
                 }
                 matched = by_name.get(name.strip()) or existing_by_no.get(patent_no.strip())
@@ -522,6 +529,8 @@ def commit_rows(session: Session, rows: list[dict], on_duplicate: str = "skip") 
                         grant_no=patent_no,
                         filed_on=fields["filed_on"],
                         granted_on=fields["granted_on"],
+                        rejected_on=fields["rejected_on"],
+                        terminated_on=fields["terminated_on"],
                         ip_type=ip_type,
                         stage=stage,
                         legal_status=status,

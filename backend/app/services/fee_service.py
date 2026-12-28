@@ -15,10 +15,10 @@ from app.schemas.fee import (
     FeeRecordCreate,
     FeeRecordUpdate,
 )
-from app.services import ip_service
+from app.services import ip_service, settings_service
 
 FEE_TYPES = ("专利年费", "专利授权费", "软著登记费", "商标注册费", "其他费用")
-FEE_STATUSES = ("待缴费", "已缴费", "已逾期")
+FEE_STATUSES = ("待缴费", "已缴费", "已逾期", "已终止")
 FEE_DEADLINE_KINDS = frozenset({"年费缴纳", "官费缴纳"})
 FEE_NOTE_PREFIX = "费用管理："
 
@@ -68,16 +68,18 @@ def _annuity_year(asset: IpAsset | None, due_on: date) -> int:
 
 
 def effective_status(status: str, due_on: date) -> str:
-    """落库状态仅保留待缴费/已缴费；未缴且已过截止日 → 实时推导为已逾期。"""
-    if status == "已缴费":
-        return "已缴费"
+    """落库状态为待缴费/已缴费/已终止；未缴且已过截止日 → 实时推导为已逾期。"""
+    if status in ("已缴费", "已终止"):
+        return status
     return "已逾期" if due_on < date.today() else "待缴费"
 
 
 def _serialize(fee: FeeRecord, asset: IpAsset | None) -> dict:
     status = effective_status(fee.status, fee.due_on)
     days = (fee.due_on - date.today()).days
-    if status == "已缴费":
+    if status == "已终止":
+        label = "已终止"
+    elif status == "已缴费":
         label = "已完成"
     elif days < 0:
         label = f"已逾期 {-days} 天"
@@ -185,14 +187,20 @@ def sync_fee_from_deadline(session: Session, deadline: Deadline) -> None:
     if abs(_payable(fee) - payable) > 0.005:
         fee.saved_amount = min(float(fee.saved_amount or 0), payable)
         fee.original_amount = round(payable + fee.saved_amount, 2)
-    was_paid = fee.status == "已缴费"
-    now_paid = deadline.status == "已完成"
-    if now_paid and not was_paid:
-        fee.status = "已缴费"
-        fee.paid_on = date.today()
-    elif was_paid and not now_paid:
-        fee.status = "待缴费"
-        fee.paid_on = None
+    if settings_service.LIFECYCLE_CLOSE_NOTE in (deadline.note or ""):
+        # 法律状态驳回 / 终止导致的自动关闭：标记已终止，不伪造缴费日期与已缴统计
+        if fee.status != "已终止":
+            fee.status = "已终止"
+            fee.paid_on = None
+    else:
+        was_paid = fee.status == "已缴费"
+        now_paid = deadline.status == "已完成"
+        if now_paid and not was_paid:
+            fee.status = "已缴费"
+            fee.paid_on = date.today()
+        elif was_paid and not now_paid:
+            fee.status = "待缴费"
+            fee.paid_on = None
     if deadline.kind == "年费缴纳" and fee.fee_type != "专利年费":
         fee.fee_type = "专利年费"
     elif deadline.kind == "官费缴纳" and fee.fee_type == "专利年费":
@@ -325,8 +333,22 @@ def fee_page(
     }
 
 
+def _fee_stopped(asset: IpAsset | None) -> bool:
+    """驳回 / 终态案件不再生成下一年度年费计划。
+
+    「已授权」虽然属于流程归档阶段，但专利权维持有效，仍应继续生成年费计划。
+    """
+    if asset is None:
+        return True
+    return (
+        asset.stage in ("已驳回", "已失效")
+        or asset.legal_status in settings_service.TERMINAL_LEGAL_STATUSES
+        or asset.legal_status == settings_service.REJECTED_LEGAL_STATUS
+    )
+
+
 def plan_candidates(session: Session, source_year: int, target_year: int) -> dict:
-    """下一年度计划候选：来源年度中尚未生成下一年度记录的专利年费。"""
+    """下一年度计划候选：来源年度中尚未生成下一年度记录的在办专利年费。"""
     rows = session.scalars(
         select(FeeRecord)
         .where(FeeRecord.fee_year == source_year)
@@ -347,6 +369,8 @@ def plan_candidates(session: Session, source_year: int, target_year: int) -> dic
         if key in existing_keys:
             continue
         asset = assets.get(fee.asset_id)
+        if _fee_stopped(asset):
+            continue
         candidates.append(
             {
                 **{

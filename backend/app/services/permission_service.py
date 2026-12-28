@@ -98,6 +98,8 @@ CASE_FIELDS: list[dict] = [
     {"key": "grant_no", "label": "授权号", "group": "编号与日期", "desc": "官方授权号", "sensitive": True, "mask": "code"},
     {"key": "filed_on", "label": "申请日", "group": "编号与日期", "desc": "受理 / 申请日期", "sensitive": False, "mask": "date"},
     {"key": "granted_on", "label": "授权日", "group": "编号与日期", "desc": "授权公告日期", "sensitive": False, "mask": "date"},
+    {"key": "rejected_on", "label": "驳回通知日期", "group": "编号与日期", "desc": "驳回通知日期，复审恢复后保留为历史节点", "sensitive": False, "mask": "date"},
+    {"key": "terminated_on", "label": "终止 / 失效日期", "group": "编号与日期", "desc": "撤回、放弃、终止或届满失效日期", "sensitive": False, "mask": "date"},
     {"key": "due_on", "label": "下一截止日期", "group": "编号与日期", "desc": "案件到期日", "sensitive": False, "mask": "date"},
     {"key": "fee_due", "label": "缴费日期", "group": "费用信息", "desc": "年费缴纳截止日", "sensitive": False, "mask": "date"},
     {"key": "fee_amount", "label": "缴费金额", "group": "费用信息", "desc": "年费金额（元）", "sensitive": True, "mask": "money"},

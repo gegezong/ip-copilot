@@ -37,6 +37,8 @@ FIELD_CATALOG: dict[str, tuple[str, object]] = {
     "owner": ("负责人", lambda r: r["owner"]),
     "filed_on": ("申请日", lambda r: _fmt_date(r["filed_on"])),
     "granted_on": ("授权日", lambda r: _fmt_date(r["granted_on"])),
+    "rejected_on": ("驳回通知日期", lambda r: _fmt_date(r.get("rejected_on"))),
+    "terminated_on": ("终止 / 失效日期", lambda r: _fmt_date(r.get("terminated_on"))),
     "application_no": ("申请号", lambda r: r["application_no"]),
     "grant_no": ("授权号", lambda r: r["grant_no"]),
     "fee_amount": ("年费金额（元）", lambda r: round(float(r["fee_amount"] or 0), 2)),

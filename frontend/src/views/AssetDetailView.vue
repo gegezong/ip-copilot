@@ -752,6 +752,28 @@
                     >{{ formatDate(asset.granted_on) }}</span
                   >
                 </div>
+                <div
+                  v-if="eventDateField === 'rejected_on' && session.canCaseField('rejected_on')"
+                  class="info-item event-date-item"
+                >
+                  <span class="info-label">驳回通知日期</span>
+                  <span
+                    class="info-value"
+                    :class="{ 'empty-dash': !asset.rejected_on, 'need-fill': !asset.rejected_on }"
+                    >{{ formatDate(asset.rejected_on) }}</span
+                  >
+                </div>
+                <div
+                  v-if="eventDateField === 'terminated_on' && session.canCaseField('terminated_on')"
+                  class="info-item event-date-item"
+                >
+                  <span class="info-label">终止 / 失效日期</span>
+                  <span
+                    class="info-value"
+                    :class="{ 'empty-dash': !asset.terminated_on, 'need-fill': !asset.terminated_on }"
+                    >{{ formatDate(asset.terminated_on) }}</span
+                  >
+                </div>
                 <div v-if="session.canCaseField('pledge_status')" class="info-item">
                   <span class="info-label">是否质押</span>
                   <span class="info-value">{{ asset.pledge_status }}</span>
@@ -960,6 +982,32 @@
                   <label>授权日期</label>
                   <el-date-picker
                     v-model="editForm.granted_on"
+                    type="date"
+                    value-format="YYYY-MM-DD"
+                    style="width: 100%"
+                    placeholder="YYYY-MM-DD"
+                  />
+                </div>
+                <div
+                  v-if="eventDateField && eventDateAllowed"
+                  class="edit-lifecycle-note"
+                  :class="{ 'is-missing': !eventDateValue }"
+                >
+                  <AppIcon name="info" :size="14" />
+                  <div>
+                    <strong>
+                      {{ eventDateField === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期" }}
+                      <span v-if="!eventDateValue">· 建议补填</span>
+                    </strong>
+                    <p>{{ eventDateHint }}</p>
+                  </div>
+                </div>
+                <div v-if="eventDateField && eventDateAllowed" class="edit-field">
+                  <label>
+                    {{ eventDateField === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期" }}
+                  </label>
+                  <el-date-picker
+                    v-model="eventDateValue"
                     type="date"
                     value-format="YYYY-MM-DD"
                     style="width: 100%"
@@ -1687,6 +1735,7 @@ import {
   splitInventors,
 } from "@/utils/format";
 import { setCurrentLabel, useBackLink } from "@/utils/breadcrumb";
+import { lifecycleDateField, lifecycleDateHint } from "@/utils/lifecycle";
 
 const route = useRoute();
 const router = useRouter();
@@ -2247,6 +2296,8 @@ const editForm = reactive({
   pledge_status: "否",
   filed_on: "" as string | null,
   granted_on: "" as string | null,
+  rejected_on: "" as string | null,
+  terminated_on: "" as string | null,
   due_on: "" as string | null,
   legal_status: "",
   note: "",
@@ -2254,6 +2305,31 @@ const editForm = reactive({
   fee_status: "",
   fee_amount: 0 as number | null,
 });
+
+// 状态驱动的事件日期：编辑态随法律状态即时切换，展示态按已保存状态显示
+const activeLegalStatus = computed(() =>
+  editing.value ? editForm.legal_status : (asset.value?.legal_status ?? ""),
+);
+const eventDateField = computed(() =>
+  lifecycleDateField(activeLegalStatus.value, settingsStore.settings?.lifecycle_date_rules),
+);
+const eventDateHint = computed(() =>
+  lifecycleDateHint(activeLegalStatus.value, settingsStore.settings?.lifecycle_date_rules),
+);
+const eventDateValue = computed({
+  get: () =>
+    eventDateField.value === "rejected_on" ? editForm.rejected_on : editForm.terminated_on,
+  set: (value: string | null) => {
+    if (eventDateField.value === "rejected_on") editForm.rejected_on = value;
+    else if (eventDateField.value === "terminated_on") editForm.terminated_on = value;
+  },
+});
+const eventDateAllowed = computed(() =>
+  eventDateField.value
+    ? session.canCaseField(eventDateField.value) &&
+      !session.isCaseFieldMasked(eventDateField.value)
+    : false,
+);
 
 /** 有二级公司的公司在编辑时必选申请中心，默认取第一项 */
 watch(
@@ -2375,6 +2451,8 @@ async function load(silent = false) {
       pledge_status: data.pledge_status,
       filed_on: data.filed_on,
       granted_on: data.granted_on,
+      rejected_on: data.rejected_on,
+      terminated_on: data.terminated_on,
       due_on: data.due_on,
       legal_status: data.legal_status,
       note: data.note,
@@ -2407,6 +2485,7 @@ function toggleEdit() {
   if (!editing.value && asset.value) {
     Object.assign(editForm, {
       name: asset.value.name,
+      case_no: asset.value.case_no,
       ip_type: asset.value.ip_type,
       company: asset.value.company,
       center: asset.value.center,
@@ -2421,6 +2500,8 @@ function toggleEdit() {
       pledge_status: asset.value.pledge_status,
       filed_on: asset.value.filed_on,
       granted_on: asset.value.granted_on,
+      rejected_on: asset.value.rejected_on,
+      terminated_on: asset.value.terminated_on,
       due_on: asset.value.due_on,
       legal_status: asset.value.legal_status,
       note: asset.value.note,
@@ -2454,10 +2535,36 @@ async function saveAll() {
     ElMessage.warning(`${editForm.company} 必须选择二级公司（申请中心）`);
     return;
   }
+  const eventLabel = eventDateField.value === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期";
+  if (eventDateField.value && eventDateAllowed.value && eventDateValue.value) {
+    if (editForm.filed_on && eventDateValue.value < editForm.filed_on) {
+      ElMessage.warning(`${eventLabel}不能早于申请日`);
+      return;
+    }
+    if (
+      eventDateField.value === "terminated_on" &&
+      editForm.granted_on &&
+      eventDateValue.value < editForm.granted_on
+    ) {
+      ElMessage.warning("终止 / 失效日期不能早于授权日期");
+      return;
+    }
+  }
   saving.value = true;
   try {
     const payload: Record<string, unknown> = { ...editForm };
     if (!caseNoEditable) delete payload.case_no;
+    const rejectedEditable =
+      session.canCaseField("rejected_on") && !session.isCaseFieldMasked("rejected_on");
+    const terminatedEditable =
+      session.canCaseField("terminated_on") && !session.isCaseFieldMasked("terminated_on");
+    if (!rejectedEditable) delete payload.rejected_on;
+    else if (eventDateField.value === "terminated_on") {
+      payload.rejected_on = editForm.rejected_on || null;
+    }
+    if (!terminatedEditable) delete payload.terminated_on;
+    else payload.terminated_on =
+      eventDateField.value === "terminated_on" ? editForm.terminated_on || null : null;
     await api.updateAsset(asset.value.id, payload);
     ElMessage.success("案件信息已更新");
     editing.value = false;
@@ -3907,6 +4014,48 @@ onUnmounted(() => {
 .edit-field :deep(.el-select),
 .edit-field :deep(.el-date-editor) {
   width: 100%;
+}
+
+.edit-lifecycle-note {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+
+.edit-lifecycle-note :deep(svg) {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.edit-lifecycle-note strong {
+  color: var(--ink);
+}
+
+.edit-lifecycle-note p {
+  margin: 3px 0 0;
+}
+
+.edit-lifecycle-note.is-missing {
+  border-color: #e5c994;
+  background: #fdf8ef;
+}
+
+.edit-lifecycle-note.is-missing :deep(svg) {
+  color: #a9762c;
+}
+
+.event-date-item .need-fill {
+  color: #a9762c;
+  font-weight: 600;
 }
 
 /* ===== 上传区横向布局 ===== */
