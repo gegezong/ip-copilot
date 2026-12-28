@@ -917,325 +917,17 @@
               <p v-if="asset.note && session.canCaseField('note')" class="note">备注：{{ asset.note }}</p>
             </template>
 
-            <!-- 编辑模式 -->
+            <!-- 编辑模式：与新建案件复用同一套字段分组、顺序与生命周期交互 -->
             <template v-else>
-              <div class="edit-grid">
-                <h3 class="section-title edit-section">
-                  <AppIcon name="cases" :size="14" />
-                  专利基本信息
-                </h3>
-                <div class="edit-field">
-                  <label>案件名称 *</label>
-                  <el-input v-model="editForm.name" maxlength="200" />
-                </div>
-                <div
-                  v-if="session.canCaseField('case_no') && !session.isCaseFieldMasked('case_no')"
-                  class="edit-field"
-                >
-                  <label>案件编号</label>
-                  <el-input
-                    v-model="editForm.case_no"
-                    maxlength="64"
-                    placeholder="内部案卷号，例如 DY-002"
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>专利类型</label>
-                  <el-select v-model="editForm.ip_type" placeholder="类型">
-                    <el-option
-                      v-for="t in ipTypes"
-                      :key="t"
-                      :label="t"
-                      :value="t"
-                    />
-                  </el-select>
-                </div>
-                <div class="edit-field">
-                  <label>申请号</label>
-                  <el-input
-                    v-model="editForm.application_no"
-                    placeholder="例如：CN2026..."
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>授权号</label>
-                  <el-input
-                    v-model="editForm.grant_no"
-                    placeholder="例如：CN1123..."
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>RD 编号</label>
-                  <el-input v-model="editForm.rd_code" placeholder="内部编号" />
-                </div>
-                <div class="edit-field">
-                  <label>受理日期</label>
-                  <el-date-picker
-                    v-model="editForm.filed_on"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    style="width: 100%"
-                    placeholder="YYYY-MM-DD"
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>授权日期</label>
-                  <el-date-picker
-                    v-model="editForm.granted_on"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    style="width: 100%"
-                    placeholder="YYYY-MM-DD"
-                  />
-                </div>
-                <div
-                  v-if="eventDateField && eventDateAllowed"
-                  class="edit-lifecycle-note"
-                  :class="{ 'is-missing': !eventDateValue }"
-                >
-                  <AppIcon name="info" :size="14" />
-                  <div>
-                    <strong>
-                      {{ eventDateField === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期" }}
-                      <span v-if="!eventDateValue">· 建议补填</span>
-                    </strong>
-                    <p>{{ eventDateHint }}</p>
-                  </div>
-                </div>
-                <div v-if="eventDateField && eventDateAllowed" class="edit-field">
-                  <label>
-                    {{ eventDateField === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期" }}
-                  </label>
-                  <el-date-picker
-                    v-model="eventDateValue"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    style="width: 100%"
-                    placeholder="YYYY-MM-DD"
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>是否质押</label>
-                  <el-select v-model="editForm.pledge_status">
-                    <el-option label="否" value="否" />
-                    <el-option label="是" value="是" />
-                  </el-select>
-                </div>
-
-                <h3 class="section-title edit-section">
-                  <AppIcon name="team" :size="14" />
-                  人员与组织归属
-                </h3>
-                <div class="edit-field">
-                  <label>所属公司</label>
-                  <el-select v-model="editForm.company" placeholder="公司">
-                    <el-option
-                      v-for="c in companies"
-                      :key="c"
-                      :label="c"
-                      :value="c"
-                    />
-                  </el-select>
-                </div>
-                <div class="edit-field">
-                  <label>
-                    {{
-                      centersOf(editForm.company).length
-                        ? "申请中心 *"
-                        : "申请中心"
-                    }}
-                  </label>
-                  <el-select
-                    v-if="centersOf(editForm.company).length"
-                    v-model="editForm.center"
-                    placeholder="选择申请中心"
-                  >
-                    <el-option
-                      v-for="item in centersOf(editForm.company)"
-                      :key="item"
-                      :label="item"
-                      :value="item"
-                    />
-                  </el-select>
-                  <el-input
-                    v-else
-                    v-model="editForm.center"
-                    placeholder="填写申请中心"
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>案件负责人</label>
-                  <el-select
-                    v-model="editForm.owner"
-                    placeholder="负责人"
-                    clearable
-                  >
-                    <el-option
-                      v-for="o in owners"
-                      :key="o"
-                      :label="o"
-                      :value="o"
-                    />
-                  </el-select>
-                </div>
-                <div class="edit-field">
-                  <label>代理公司</label>
-                  <el-select
-                    v-model="editForm.agency"
-                    placeholder="代理"
-                    clearable
-                  >
-                    <el-option
-                      v-for="a in agencies"
-                      :key="a"
-                      :label="a"
-                      :value="a"
-                    />
-                  </el-select>
-                </div>
-                <div class="edit-field">
-                  <label>申请人 / 申请单位</label>
-                  <el-input
-                    v-model="editForm.applicant"
-                    placeholder="官方登记全称"
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>第一发明人</label>
-                  <el-input
-                    v-model="editForm.first_inventor"
-                    placeholder="输入姓名"
-                  />
-                </div>
-                <div class="edit-field full">
-                  <label>全部发明人</label>
-                  <InventorInput
-                    v-model="editForm.inventors"
-                    placeholder="输入姓名后回车，可继续添加"
-                  />
-                </div>
-
-                <h3 class="section-title edit-section">
-                  <AppIcon name="workflow" :size="14" />
-                  推进进度
-                </h3>
-                <div class="edit-field full">
-                  <label>案件阶段</label>
-                  <div class="stage-lock-bar">
-                    <StatusTag :status="asset.stage" class="stage-lock-tag" />
-                    <span class="stage-lock-sep" aria-hidden="true" />
-                    <AppIcon name="lock" :size="13" class="stage-lock-icon" />
-                    <span class="stage-lock-text">
-                      受控字段，需由专利管理员在「案件状态流程」中变更
-                    </span>
-                    <button
-                      type="button"
-                      class="stage-lock-link"
-                      @click="goFlowSection"
-                    >
-                      前往变更
-                      <AppIcon name="arrow-right" :size="13" />
-                    </button>
-                  </div>
-                </div>
-                <div class="edit-field">
-                  <label>法律状态</label>
-                  <el-select
-                    v-model="editForm.legal_status"
-                    class="legal-select"
-                    filterable
-                    placeholder="选择官方法律状态"
-                  >
-                    <template #prefix>
-                      <span
-                        class="status-dot"
-                        :class="legalDotTone"
-                        aria-hidden="true"
-                      />
-                    </template>
-                    <el-option
-                      v-for="item in legalStatusOptions"
-                      :key="item"
-                      :label="item"
-                      :value="item"
-                    />
-                  </el-select>
-                </div>
-                <div class="edit-field">
-                  <label class="field-label-tip">
-                    下一截止日期
-                    <el-tooltip
-                      content="通常取最近一条未完成期限的到期日；期限办结或延期时自动同步，也可在此手动指定。"
-                      placement="top"
-                      :show-after="120"
-                    >
-                      <button
-                        type="button"
-                        class="label-tip-btn"
-                        aria-label="下一截止日期取值说明"
-                      >
-                        <AppIcon name="info" :size="13" />
-                      </button>
-                    </el-tooltip>
-                  </label>
-                  <el-date-picker
-                    v-model="editForm.due_on"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    style="width: 100%"
-                    placeholder="YYYY-MM-DD"
-                  />
-                </div>
-
-                <h3 class="section-title edit-section">
-                  <AppIcon name="calendar" :size="14" />
-                  年费信息
-                </h3>
-                <div class="edit-field">
-                  <label>年费金额（元）</label>
-                  <el-input-number
-                    v-model="editForm.fee_amount"
-                    :min="0"
-                    :precision="2"
-                    :step="100"
-                    :controls="false"
-                    style="width: 100%"
-                    placeholder="0.00"
-                  />
-                </div>
-                <div class="edit-field">
-                  <label>年费状态</label>
-                  <el-select
-                    v-model="editForm.fee_status"
-                    clearable
-                    placeholder="未设置"
-                  >
-                    <el-option label="待缴纳" value="待处理" />
-                    <el-option label="已缴纳" value="已完成" />
-                  </el-select>
-                </div>
-                <div class="edit-field">
-                  <label>年费到期日</label>
-                  <el-date-picker
-                    v-model="editForm.fee_due"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    style="width: 100%"
-                    placeholder="YYYY-MM-DD"
-                  />
-                </div>
-
-                <div class="edit-field full">
-                  <label>备注</label>
-                  <el-input
-                    v-model="editForm.note"
-                    type="textarea"
-                    :rows="3"
-                    maxlength="500"
-                    placeholder="保密要求、特殊期限或代理交接说明"
-                  />
-                </div>
-              </div>
+              <AssetFormSections
+                :form="editForm"
+                mode="edit"
+                :owners="owners"
+                :can-field="canEditField"
+                :is-masked="(key: string) => session.isCaseFieldMasked(key)"
+                embedded
+                @go-flow="goFlowSection"
+              />
             </template>
           </div>
 
@@ -1707,9 +1399,9 @@ import {
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
+import AssetFormSections from "@/components/AssetFormSections.vue";
 import AssetOverdueDialog from "@/components/AssetOverdueDialog.vue";
 import DeadlineHandleDialog from "@/components/DeadlineHandleDialog.vue";
-import InventorInput from "@/components/InventorInput.vue";
 import ProgressMapPanel from "@/components/ProgressMapPanel.vue";
 import StatusTag from "@/components/StatusTag.vue";
 import { api } from "@/api/client";
@@ -1734,8 +1426,9 @@ import {
   parseServerDateTime,
   splitInventors,
 } from "@/utils/format";
+import { validateAssetForm } from "@/utils/assetForm";
 import { setCurrentLabel, useBackLink } from "@/utils/breadcrumb";
-import { lifecycleDateField, lifecycleDateHint } from "@/utils/lifecycle";
+import { lifecycleDateField } from "@/utils/lifecycle";
 
 const route = useRoute();
 const router = useRouter();
@@ -1781,13 +1474,10 @@ async function onDeadlineHandled() {
   await load(true);
 }
 // 公司 / 二级公司 / 代理机构均由系统设置中的字段字典驱动
-const companies = computed(() => settingsStore.companies);
-const agencies = computed(() => settingsStore.agencies);
 function centersOf(company: string): string[] {
   return settingsStore.companyChildren[company] ?? [];
 }
 const owners = ref(["Alex Morgan", "陈思远", "林悦", "周宁", "许知行", "沈嘉"]);
-const ipTypes = ["发明专利", "实用新型", "外观设计", "软件著作权"];
 const docCategories = [
   "技术交底书",
   "申请文件",
@@ -2287,7 +1977,6 @@ const editForm = reactive({
   center: "",
   agency: "",
   owner: "",
-  first_inventor: "",
   inventors: "",
   applicant: "",
   application_no: "",
@@ -2298,12 +1987,14 @@ const editForm = reactive({
   granted_on: "" as string | null,
   rejected_on: "" as string | null,
   terminated_on: "" as string | null,
-  due_on: "" as string | null,
-  legal_status: "",
-  note: "",
   fee_due: null as string | null,
   fee_status: "",
   fee_amount: 0 as number | null,
+  stage: "",
+  legal_status: "",
+  template_id: null as number | null,
+  due_on: "" as string | null,
+  note: "",
 });
 
 // 状态驱动的事件日期：编辑态随法律状态即时切换，展示态按已保存状态显示
@@ -2313,23 +2004,13 @@ const activeLegalStatus = computed(() =>
 const eventDateField = computed(() =>
   lifecycleDateField(activeLegalStatus.value, settingsStore.settings?.lifecycle_date_rules),
 );
-const eventDateHint = computed(() =>
-  lifecycleDateHint(activeLegalStatus.value, settingsStore.settings?.lifecycle_date_rules),
+const eventDateValue = computed(() =>
+  eventDateField.value === "rejected_on" ? editForm.rejected_on : editForm.terminated_on,
 );
-const eventDateValue = computed({
-  get: () =>
-    eventDateField.value === "rejected_on" ? editForm.rejected_on : editForm.terminated_on,
-  set: (value: string | null) => {
-    if (eventDateField.value === "rejected_on") editForm.rejected_on = value;
-    else if (eventDateField.value === "terminated_on") editForm.terminated_on = value;
-  },
-});
-const eventDateAllowed = computed(() =>
-  eventDateField.value
-    ? session.canCaseField(eventDateField.value) &&
-      !session.isCaseFieldMasked(eventDateField.value)
-    : false,
-);
+/** 编辑态字段可见性：隐藏或脱敏字段不渲染、不写回 */
+function canEditField(key: string): boolean {
+  return session.canCaseField(key) && !session.isCaseFieldMasked(key);
+}
 
 /** 有二级公司的公司在编辑时必选申请中心，默认取第一项 */
 watch(
@@ -2395,28 +2076,6 @@ const legalStatusOptions = computed(() =>
     .map((d) => d.name),
 );
 
-// 编辑态法律状态下拉前缀色点：与 StatusTag 的语义色调保持一致
-const LEGAL_DOT_TONES: Record<string, string> = {
-  待核实: "dot-beige",
-  未提交: "dot-beige",
-  申请中: "dot-blue",
-  已受理: "dot-cyan",
-  公开: "dot-blue",
-  实质审查: "dot-violet",
-  有效: "dot-green",
-  授权: "dot-green",
-  被驳回: "dot-red",
-  驳回: "dot-red",
-  失效: "dot-gray",
-  未缴年费终止: "dot-gray",
-  期限届满终止: "dot-gray",
-  视为撤回: "dot-beige",
-  主动撤回: "dot-beige",
-  放弃: "dot-gray",
-};
-const legalDotTone = computed(
-  () => LEGAL_DOT_TONES[editForm.legal_status] ?? "dot-gray",
-);
 const teamNames = ref<string[]>([]);
 
 /** 发明人标签（展示与计数共用同一口径）。 */
@@ -2491,8 +2150,7 @@ function toggleEdit() {
       center: asset.value.center,
       agency: asset.value.agency,
       owner: asset.value.owner,
-      first_inventor: asset.value.first_inventor,
-      inventors: asset.value.inventors,
+      inventors: asset.value.inventors || asset.value.first_inventor,
       applicant: asset.value.applicant,
       application_no: asset.value.application_no,
       grant_no: asset.value.grant_no,
@@ -2502,12 +2160,14 @@ function toggleEdit() {
       granted_on: asset.value.granted_on,
       rejected_on: asset.value.rejected_on,
       terminated_on: asset.value.terminated_on,
-      due_on: asset.value.due_on,
-      legal_status: asset.value.legal_status,
-      note: asset.value.note,
       fee_due: asset.value.fee_due ?? null,
       fee_status: asset.value.fee_status || "",
       fee_amount: asset.value.fee_amount ?? 0,
+      stage: asset.value.stage,
+      legal_status: asset.value.legal_status,
+      template_id: asset.value.template_id ?? null,
+      due_on: asset.value.due_on,
+      note: asset.value.note,
     });
   }
   editing.value = !editing.value;
@@ -2520,51 +2180,51 @@ async function onOverdueSubmitted() {
 
 async function saveAll() {
   if (!asset.value) return;
-  if (!editForm.name.trim()) {
-    ElMessage.warning("案件名称不能为空");
-    return;
-  }
-  // 字段被隐藏或脱敏时不可编辑，且不能把脱敏值写回数据库
-  const caseNoEditable = session.canCaseField("case_no") && !session.isCaseFieldMasked("case_no");
-  if (caseNoEditable && !editForm.case_no.trim()) {
-    ElMessage.warning("案件编号不能为空");
+  const caseNoEditable = canEditField("case_no");
+  const message =
+    validateAssetForm(
+      {
+        ...editForm,
+        eventDateField: eventDateField.value,
+        eventDateValue: eventDateValue.value,
+      },
+      {
+        requireAll: false,
+        centersOf,
+        visible: canEditField,
+        eventDateRequired: true,
+      },
+    ) || (caseNoEditable && !editForm.case_no.trim() ? "案件编号不能为空" : "");
+  if (message) {
+    ElMessage.warning(message);
     return;
   }
   const children = centersOf(editForm.company);
-  if (children.length && !children.includes(editForm.center)) {
+  if (canEditField("center") && children.length && !children.includes(editForm.center)) {
     ElMessage.warning(`${editForm.company} 必须选择二级公司（申请中心）`);
     return;
   }
-  const eventLabel = eventDateField.value === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期";
-  if (eventDateField.value && eventDateAllowed.value && eventDateValue.value) {
-    if (editForm.filed_on && eventDateValue.value < editForm.filed_on) {
-      ElMessage.warning(`${eventLabel}不能早于申请日`);
-      return;
-    }
-    if (
-      eventDateField.value === "terminated_on" &&
-      editForm.granted_on &&
-      eventDateValue.value < editForm.granted_on
-    ) {
-      ElMessage.warning("终止 / 失效日期不能早于授权日期");
-      return;
-    }
-  }
   saving.value = true;
   try {
-    const payload: Record<string, unknown> = { ...editForm };
-    if (!caseNoEditable) delete payload.case_no;
-    const rejectedEditable =
-      session.canCaseField("rejected_on") && !session.isCaseFieldMasked("rejected_on");
-    const terminatedEditable =
-      session.canCaseField("terminated_on") && !session.isCaseFieldMasked("terminated_on");
-    if (!rejectedEditable) delete payload.rejected_on;
-    else if (eventDateField.value === "terminated_on") {
-      payload.rejected_on = editForm.rejected_on || null;
+    // 只提交当前可见且未脱敏的字段，避免把掩码值写回数据库
+    const payload: Record<string, unknown> = {};
+    const editableKeys = [
+      "name", "case_no", "ip_type", "company", "center", "agency", "owner",
+      "inventors", "applicant", "application_no", "grant_no", "rd_code",
+      "pledge_status", "filed_on", "granted_on", "rejected_on", "terminated_on",
+      "fee_due", "fee_status", "fee_amount", "legal_status", "template_id",
+      "due_on", "note",
+    ] as const;
+    for (const key of editableKeys) {
+      if (canEditField(key)) payload[key] = editForm[key];
     }
-    if (!terminatedEditable) delete payload.terminated_on;
-    else payload.terminated_on =
-      eventDateField.value === "terminated_on" ? editForm.terminated_on || null : null;
+    if (canEditField("inventors")) {
+      payload.first_inventor = splitInventors(editForm.inventors)[0] ?? "";
+    }
+    if (canEditField("terminated_on")) {
+      payload.terminated_on =
+        eventDateField.value === "terminated_on" ? editForm.terminated_on || null : null;
+    }
     await api.updateAsset(asset.value.id, payload);
     ElMessage.success("案件信息已更新");
     editing.value = false;
@@ -3313,13 +2973,6 @@ onUnmounted(() => {
   background: var(--primary);
 }
 
-/* 编辑模式下小节标题占满整行 */
-.section-title.edit-section {
-  grid-column: 1 / -1;
-  margin: 4px 0 0;
-  padding-top: 12px;
-}
-
 /* 发明人：计数与标签同一行，标签用系统浅绿色 */
 .inventor-row {
   display: flex;
@@ -3985,72 +3638,6 @@ onUnmounted(() => {
 .btn-danger-ghost:hover {
   background: rgba(180, 84, 74, 0.07);
   border-color: rgba(180, 84, 74, 0.6);
-}
-
-/* ===== 编辑表单 ===== */
-.edit-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 16px;
-}
-
-.edit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.edit-field.full {
-  grid-column: 1 / -1;
-}
-
-.edit-field label {
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-}
-
-.edit-field :deep(.el-input),
-.edit-field :deep(.el-select),
-.edit-field :deep(.el-date-editor) {
-  width: 100%;
-}
-
-.edit-lifecycle-note {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-soft);
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.55;
-}
-
-.edit-lifecycle-note :deep(svg) {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--primary);
-}
-
-.edit-lifecycle-note strong {
-  color: var(--ink);
-}
-
-.edit-lifecycle-note p {
-  margin: 3px 0 0;
-}
-
-.edit-lifecycle-note.is-missing {
-  border-color: #e5c994;
-  background: #fdf8ef;
-}
-
-.edit-lifecycle-note.is-missing :deep(svg) {
-  color: #a9762c;
 }
 
 .event-date-item .need-fill {
@@ -4976,10 +4563,6 @@ onUnmounted(() => {
   }
 
   .admin-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .edit-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

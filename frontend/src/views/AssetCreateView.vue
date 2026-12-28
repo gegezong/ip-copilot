@@ -18,319 +18,9 @@
 
     <div class="create-grid">
       <div class="stack">
-        <!-- 01 基本信息 -->
-        <section class="card group-card">
-          <div class="group-head">
-            <span class="group-index">01</span>
-            <div>
-              <h2 class="group-title">基本信息</h2>
-              <p class="group-hint">案件名称、专利类型、发明人与申请主体为必填项。</p>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>案件名称 <span class="required">*</span></label>
-            <el-input
-              v-model="form.name"
-              placeholder="如：一种基于……的方法及装置"
-              maxlength="200"
-              clearable
-            />
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>申请号</label>
-              <el-input v-model="form.application_no" placeholder="如：CN202410000000.0" clearable />
-            </div>
-            <div class="field">
-              <label>专利类型 <span class="required">*</span></label>
-              <el-select v-model="form.ip_type" placeholder="选择专利类型">
-                <el-option v-for="item in types" :key="item" :label="item" :value="item" />
-              </el-select>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>发明人 <span class="required">*</span></label>
-              <InventorInput v-model="form.inventors" placeholder="输入姓名后回车，可继续添加" />
-            </div>
-            <div class="field">
-              <label>申请人 / 申请单位 <span class="required">*</span></label>
-              <el-input v-model="form.applicant" placeholder="如：某某科技有限公司" clearable />
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>所属公司 <span class="required">*</span></label>
-              <el-select v-model="form.company" placeholder="请选择所属公司">
-                <el-option v-for="item in companies" :key="item" :label="item" :value="item" />
-              </el-select>
-            </div>
-            <div class="field">
-              <label>
-                {{ centersOf(form.company).length ? "申请中心" : "所属中心 / 部门" }}
-                <span v-if="centersOf(form.company).length" class="required">*</span>
-              </label>
-              <el-select
-                v-if="centersOf(form.company).length"
-                v-model="form.center"
-                placeholder="选择申请中心"
-              >
-                <el-option
-                  v-for="item in centersOf(form.company)"
-                  :key="item"
-                  :label="item"
-                  :value="item"
-                />
-              </el-select>
-              <el-input v-else v-model="form.center" placeholder="如：研发中心（选填）" clearable />
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>代理机构</label>
-              <el-select
-                v-model="form.agency"
-                placeholder="未委托 / 选择代理机构"
-                clearable
-                filterable
-                allow-create
-                default-first-option
-              >
-                <el-option v-for="item in agencies" :key="item" :label="item" :value="item" />
-              </el-select>
-            </div>
-            <div class="field">
-              <label>授权号 / 登记号</label>
-              <el-input v-model="form.grant_no" placeholder="授权后补充，如：CN1123..." clearable />
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>是否质押</label>
-              <el-select v-model="form.pledge_status">
-                <el-option label="否" value="否" />
-                <el-option label="是" value="是" />
-              </el-select>
-            </div>
-            <div class="field">
-              <label>RD 编号</label>
-              <el-input v-model="form.rd_code" placeholder="内部研发项目编号（选填）" clearable />
-            </div>
-          </div>
-        </section>
-
-        <!-- 02 时间与费用 -->
-        <section class="card group-card">
-          <div class="group-head">
-            <span class="group-index">02</span>
-            <div>
-              <h2 class="group-title">时间与费用</h2>
-              <p class="group-hint">申请日决定年费周期，缴费截止日用于到期提醒。</p>
-            </div>
-          </div>
-
-          <div class="lifecycle-note" :class="{ 'is-event': !!eventDateField }">
-            <AppIcon name="info" :size="15" />
-            <div>
-              <strong>当前法律状态：{{ effectiveLegalStatus }}</strong>
-              <p>{{ eventDateHint }}</p>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>申请日</label>
-              <el-date-picker
-                v-model="form.filed_on"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择日期"
-                style="width: 100%"
-              />
-            </div>
-            <div class="field">
-              <label>授权日期</label>
-              <el-date-picker
-                v-model="form.granted_on"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择日期"
-                style="width: 100%"
-              />
-            </div>
-          </div>
-
-          <div v-if="eventDateField" class="field-row event-date-row">
-            <div class="field">
-              <label>
-                {{ eventDateField === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期" }}
-                <span class="required">*</span>
-              </label>
-              <el-date-picker
-                v-model="eventDateValue"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择日期"
-                style="width: 100%"
-              />
-              <span class="field-hint">
-                {{
-                  eventDateField === "rejected_on"
-                    ? "收到驳回通知书之日，复审恢复后保留为历史节点"
-                    : "撤回、放弃、终止或保护期届满之日；保存后停止年费提醒"
-                }}
-              </span>
-            </div>
-            <div class="field">
-              <label>字段说明</label>
-              <p class="field-hint fee-hint">
-                {{
-                  eventDateField === "rejected_on"
-                    ? "驳回不属于终态，答复 / 复审类期限仍会正常提醒；可在流程中发起复审恢复。"
-                    : "法律状态决定该字段的含义；填写后不会自动改变法律状态，避免覆盖公示口径。"
-                }}
-              </p>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>年费缴纳截止日</label>
-              <el-date-picker
-                v-model="form.fee_due"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择日期"
-                style="width: 100%"
-              />
-            </div>
-            <div class="field">
-              <label>年费金额（元）</label>
-              <el-input-number
-                v-model="form.fee_amount"
-                :min="0"
-                :precision="2"
-                :step="100"
-                :controls="false"
-                style="width: 100%"
-                placeholder="0"
-              />
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>年费状态</label>
-              <el-select v-model="form.fee_status" placeholder="未设置">
-                <el-option label="未设置" value="" />
-                <el-option label="待缴纳" value="待处理" />
-                <el-option label="已缴纳" value="已完成" />
-              </el-select>
-            </div>
-            <div class="field">
-              <label>年费提醒</label>
-              <p class="field-hint fee-hint">
-                填写截止日后会自动生成一条「年费缴纳」期限，并按系统设置中的预警规则在概览与期限页提醒。
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <!-- 03 流程与归属 -->
-        <section class="card group-card">
-          <div class="group-head">
-            <span class="group-index">03</span>
-            <div>
-              <h2 class="group-title">流程与归属</h2>
-              <p class="group-hint">
-                指定初始生命周期状态与流程模板；后续阶段推进、回退与归档由专利管理员在案件详情页操作。
-              </p>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>生命周期状态 <span class="required">*</span></label>
-              <el-select v-model="form.stage" placeholder="选择生命周期状态">
-                <el-option v-for="item in stages" :key="item" :label="item" :value="item" />
-              </el-select>
-              <span class="field-hint">法律状态默认按阶段带出建议值，可在下方单独指定</span>
-            </div>
-            <div class="field">
-              <label>法律状态</label>
-              <el-select
-                v-model="form.legal_status"
-                placeholder="默认按阶段带出建议值"
-                clearable
-                filterable
-              >
-                <el-option v-for="item in legalStatusOptions" :key="item" :label="item" :value="item" />
-              </el-select>
-              <span class="field-hint">已与阶段解耦，可按国知局公示口径直接指定</span>
-            </div>
-            <div class="field">
-              <label>流程模板</label>
-              <el-select
-                v-model="form.template_id"
-                placeholder="选择流程模板（可选）"
-                clearable
-                style="width: 100%"
-              >
-                <el-option
-                  v-for="item in templates"
-                  :key="item.id"
-                  :label="item.name"
-                  :value="item.id"
-                >
-                  <div class="tpl-option">
-                    <span>{{ item.name }}</span>
-                    <span class="tpl-option-hint">{{ item.stages.length }} 个阶段</span>
-                  </div>
-                </el-option>
-              </el-select>
-              <p class="field-hint">
-                {{ templateHint || "选择后案件详情页将按模板阶段展示流程，可在「系统设置」维护模板。" }}
-              </p>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label>案件负责人 <span class="required">*</span></label>
-              <el-select v-model="form.owner" filterable placeholder="请选择负责人">
-                <el-option v-for="item in owners" :key="item" :label="item" :value="item" />
-              </el-select>
-            </div>
-            <div class="field">
-              <label>下一截止日期</label>
-              <el-date-picker
-                v-model="form.due_on"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="YYYY-MM-DD"
-                style="width: 100%"
-              />
-            </div>
-          </div>
-        </section>
-
-        <!-- 04 交底材料与备注 -->
-        <section class="card group-card">
-          <div class="group-head">
-            <span class="group-index">04</span>
-            <div>
-              <h2 class="group-title">交底材料与备注</h2>
-              <p class="group-hint">文件会在案件创建成功后自动上传归档，也可创建后在案件详情页补充。</p>
-            </div>
-          </div>
-
-          <!-- 交底书文本辅助填充 -->
+        <AssetFormSections :form="form" mode="create" :owners="owners">
+          <template #materials>
+            <!-- 交底书文本辅助填充 -->
           <div class="ai-box">
             <button class="ai-toggle" type="button" @click="aiOpen = !aiOpen">
               <AppIcon name="sparkle" :size="14" />
@@ -403,17 +93,8 @@
             </li>
           </ul>
 
-          <div class="field">
-            <label>备注</label>
-            <el-input
-              v-model="form.note"
-              type="textarea"
-              :rows="3"
-              maxlength="500"
-              placeholder="填写保密要求、特殊期限或代理交接说明"
-            />
-          </div>
-        </section>
+          </template>
+        </AssetFormSections>
       </div>
 
       <aside class="card tips">
@@ -466,12 +147,13 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
-import InventorInput from "@/components/InventorInput.vue";
+import AssetFormSections from "@/components/AssetFormSections.vue";
 import { api } from "@/api/client";
 import { useSettingsStore } from "@/stores/settings";
 import type { AssetCreateInput } from "@/types/ip";
+import { validateAssetForm } from "@/utils/assetForm";
 import { formatInventors, formatSize, splitInventors } from "@/utils/format";
-import { lifecycleDateField, lifecycleDateHint } from "@/utils/lifecycle";
+import { lifecycleDateField } from "@/utils/lifecycle";
 import { useBackLink } from "@/utils/breadcrumb";
 
 const router = useRouter();
@@ -490,21 +172,6 @@ const stages = computed(() => {
     .map((item) => item.name);
   return names.length ? names : FALLBACK_STAGES;
 });
-const legalStatusOptions = computed(
-  () =>
-    (settingsStore.settings?.dicts.legal_status ?? [])
-      .filter((item) => item.enabled)
-      .map((item) => item.name),
-);
-const templates = computed(() => settingsStore.settings?.templates ?? []);
-const templateHint = computed(() => {
-  const tpl = templates.value.find((item) => item.id === form.template_id);
-  if (!tpl) return "";
-  return tpl.description || `阶段：${tpl.stages.join(" → ")}`;
-});
-// 公司 / 二级公司 / 代理机构均由系统设置中的字段字典驱动
-const companies = computed(() => settingsStore.companies);
-const agencies = computed(() => settingsStore.agencies);
 function centersOf(company: string): string[] {
   return settingsStore.companyChildren[company] ?? [];
 }
@@ -512,6 +179,7 @@ const owners = ref(["Alex Morgan", "陈思远", "林悦", "周宁", "许知行",
 
 const form = reactive({
   name: "",
+  case_no: "",
   ip_type: "发明专利",
   application_no: "",
   grant_no: "",
@@ -538,22 +206,12 @@ const form = reactive({
 });
 
 const submitStage = computed(() => form.stage || "撰写中");
-const effectiveLegalStatus = computed(() =>
-  form.legal_status || settingsStore.settings?.workflow_policy?.stage_status_map?.[form.stage] || "未提交",
-);
 const eventDateField = computed(() =>
   lifecycleDateField(form.legal_status, settingsStore.settings?.lifecycle_date_rules),
 );
-const eventDateHint = computed(() =>
-  lifecycleDateHint(form.legal_status, settingsStore.settings?.lifecycle_date_rules),
+const eventDateValue = computed(() =>
+  eventDateField.value === "rejected_on" ? form.rejected_on : form.terminated_on,
 );
-const eventDateValue = computed({
-  get: () => (eventDateField.value === "rejected_on" ? form.rejected_on : form.terminated_on),
-  set: (value: string | null) => {
-    if (eventDateField.value === "rejected_on") form.rejected_on = value;
-    else if (eventDateField.value === "terminated_on") form.terminated_on = value;
-  },
-});
 
 // 有二级公司的公司必须指定申请中心：默认取第一项；切到其它公司时清掉误选的中心代码
 watch(
@@ -688,38 +346,10 @@ function firstInventor(): string {
 }
 
 function validateForm(requireAll: boolean): string {
-  if (!form.name.trim()) return "请填写案件名称";
-  if (requireAll) {
-    if (!form.ip_type) return "请选择专利类型";
-    if (!form.inventors.trim()) return "请填写发明人";
-    if (!form.applicant.trim()) return "请填写申请人 / 申请单位";
-    if (!form.company) return "请选择所属公司";
-    const children = centersOf(form.company);
-    if (children.length && !children.includes(form.center)) {
-      return `${form.company} 必须选择二级公司（申请中心）`;
-    }
-    if (!form.owner) return "请选择案件负责人";
-    if (!form.stage) return "请选择生命周期状态";
-  }
-  if (form.filed_on && form.granted_on && form.granted_on < form.filed_on) {
-    return "授权日期不能早于申请日";
-  }
-  if (form.fee_due && form.filed_on && form.fee_due < form.filed_on) {
-    return "年费缴纳截止日不能早于申请日";
-  }
-  const eventKey = eventDateField.value;
-  const eventValue = eventDateValue.value;
-  const eventLabel = eventKey === "rejected_on" ? "驳回通知日期" : "终止 / 失效日期";
-  if (requireAll && eventKey && !eventValue) {
-    return `请填写${eventLabel}`;
-  }
-  if (eventValue && form.filed_on && eventValue < form.filed_on) {
-    return `${eventLabel}不能早于申请日`;
-  }
-  if (eventKey === "terminated_on" && eventValue && form.granted_on && eventValue < form.granted_on) {
-    return "终止 / 失效日期不能早于授权日期";
-  }
-  return "";
+  return validateAssetForm(
+    { ...form, eventDateField: eventDateField.value, eventDateValue: eventDateValue.value },
+    { requireAll, centersOf },
+  );
 }
 
 function buildPayload(draft: boolean): AssetCreateInput {
@@ -822,141 +452,6 @@ function saveDraft() {
 
 .required {
   color: var(--red-ink);
-}
-
-/* 分组卡片 */
-.group-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding-bottom: 16px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--line);
-}
-
-.group-index {
-  display: grid;
-  flex: 0 0 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  place-items: center;
-}
-
-.group-title {
-  font-size: var(--fs-md);
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.group-hint {
-  margin-top: 4px;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 18px;
-}
-
-.field label {
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-}
-
-.field-placeholder {
-  pointer-events: none;
-}
-
-.field-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.field :deep(.el-select),
-.field :deep(.el-date-editor) {
-  width: 100%;
-}
-
-.field-hint {
-  margin: 0;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-}
-
-.fee-hint {
-  min-height: 32px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--surface-soft);
-}
-
-.lifecycle-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 14px 0 18px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-soft);
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.55;
-}
-
-.lifecycle-note :deep(svg) {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--primary);
-}
-
-.lifecycle-note strong {
-  color: var(--ink);
-  font-size: var(--fs-sm);
-}
-
-.lifecycle-note p {
-  margin: 3px 0 0;
-}
-
-.lifecycle-note.is-event {
-  border-color: #d8c39b;
-  background: #fdf8ef;
-}
-
-.lifecycle-note.is-event :deep(svg) {
-  color: #a9762c;
-}
-
-.event-date-row {
-  margin-top: 4px;
-  padding: 12px 14px;
-  border: 1px solid #ead9b8;
-  border-radius: 10px;
-  background: #fffcf6;
-}
-
-.tpl-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.tpl-option-hint {
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
 }
 
 /* 交底书辅助识别 */
@@ -1193,15 +688,6 @@ function saveDraft() {
 }
 
 @media (max-width: 640px) {
-  .field-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
-  .field-placeholder {
-    display: none;
-  }
-
   .footer-bar {
     flex-direction: column;
     align-items: flex-start;

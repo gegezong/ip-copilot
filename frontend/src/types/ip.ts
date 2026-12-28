@@ -143,6 +143,7 @@ export interface WorkflowContext {
 }
 
 export interface AssetDetail extends AssetBrief {
+  template_id?: number | null;
   deadlines: {
     id: number;
     title: string;
