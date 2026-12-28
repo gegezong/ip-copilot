@@ -575,7 +575,7 @@
               style="width: 100%"
             />
             <p class="advance-field-hint">
-              留空则保持当前截止日期不变，也可稍后在「编辑信息 → 推进进度」中调整
+              留空则保持当前截止日期不变，也可稍后在「编辑信息 → 时间与流程进度」中调整
             </p>
           </div>
           <div class="advance-field">
@@ -716,7 +716,7 @@
                 </div>
               </div>
 
-              <h3 v-if="session.canCaseField('ip_type')" class="section-title">专利基本信息</h3>
+              <h3 v-if="session.canCaseField('ip_type')" class="section-title">基本信息</h3>
               <div v-if="session.canCaseField('ip_type')" class="info-grid">
                 <div v-if="session.canCaseField('ip_type')" class="info-item">
                   <span class="info-label">专利类型</span>
@@ -826,7 +826,7 @@
                       'empty-dash': !(inventorChips[0] || asset.first_inventor),
                     }"
                     >{{
-                      inventorChips[0] || asset.first_inventor || "–"
+                      asset.first_inventor || inventorChips[0] || "–"
                     }}</span
                   >
                 </div>
@@ -845,7 +845,7 @@
                 </div>
               </div>
 
-              <h3 v-if="session.canCaseField('stage')" class="section-title">推进进度</h3>
+              <h3 v-if="session.canCaseField('stage')" class="section-title">时间与流程进度</h3>
               <div v-if="session.canCaseField('stage')" class="info-grid four-col">
                 <div v-if="session.canCaseField('stage')" class="info-item">
                   <span class="info-label">案件阶段</span>
@@ -925,6 +925,7 @@
                 :owners="owners"
                 :can-field="canEditField"
                 :is-masked="(key: string) => session.isCaseFieldMasked(key)"
+                :show-materials="false"
                 embedded
                 @go-flow="goFlowSection"
               />
@@ -932,10 +933,11 @@
           </div>
 
           <div class="card">
-            <div class="card-head">
+            <div class="form-group-head">
+              <span class="form-group-index">05</span>
               <div>
-                <h2 class="card-title">关联材料</h2>
-                <p class="card-subtitle">
+                <h2 class="form-group-title">关联材料</h2>
+                <p class="form-group-hint">
                   有效文件 {{ asset.documents.length }} 份，均可下载查看{{
                     session.can("asset_edit") ? "；支持上传与删除" : ""
                   }}
@@ -1977,6 +1979,7 @@ const editForm = reactive({
   center: "",
   agency: "",
   owner: "",
+  first_inventor: "",
   inventors: "",
   applicant: "",
   application_no: "",
@@ -2150,6 +2153,7 @@ function toggleEdit() {
       center: asset.value.center,
       agency: asset.value.agency,
       owner: asset.value.owner,
+      first_inventor: asset.value.first_inventor || splitInventors(asset.value.inventors)[0] || "",
       inventors: asset.value.inventors || asset.value.first_inventor,
       applicant: asset.value.applicant,
       application_no: asset.value.application_no,
@@ -2210,16 +2214,20 @@ async function saveAll() {
     const payload: Record<string, unknown> = {};
     const editableKeys = [
       "name", "case_no", "ip_type", "company", "center", "agency", "owner",
-      "inventors", "applicant", "application_no", "grant_no", "rd_code",
-      "pledge_status", "filed_on", "granted_on", "rejected_on", "terminated_on",
-      "fee_due", "fee_status", "fee_amount", "legal_status", "template_id",
-      "due_on", "note",
+      "first_inventor", "inventors", "applicant", "application_no", "grant_no",
+      "rd_code", "pledge_status", "filed_on", "granted_on", "rejected_on",
+      "terminated_on", "fee_due", "fee_status", "fee_amount", "legal_status",
+      "template_id", "due_on", "note",
     ] as const;
     for (const key of editableKeys) {
       if (canEditField(key)) payload[key] = editForm[key];
     }
-    if (canEditField("inventors")) {
+    // 第一发明人单独录入；只填了「发明人（全部的人）」时取首位兜底
+    if (canEditField("first_inventor") && !String(payload.first_inventor ?? "").trim()) {
       payload.first_inventor = splitInventors(editForm.inventors)[0] ?? "";
+    }
+    if (canEditField("inventors") && !String(payload.inventors ?? "").trim()) {
+      payload.inventors = String(payload.first_inventor ?? "").trim();
     }
     if (canEditField("terminated_on")) {
       payload.terminated_on =
@@ -3643,6 +3651,11 @@ onUnmounted(() => {
 .event-date-item .need-fill {
   color: #a9762c;
   font-weight: 600;
+}
+
+/* 05 关联材料卡片：编号标题与编辑表单 01-04 同步，标题下方留出与上传区的间距 */
+.card > .form-group-head {
+  margin-bottom: 18px;
 }
 
 /* ===== 上传区横向布局 ===== */

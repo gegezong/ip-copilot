@@ -8,6 +8,7 @@ function makeForm(overrides: Partial<AssetFormModel> = {}): AssetFormModel {
     ip_type: "发明专利",
     application_no: "CN202410000000.0",
     grant_no: "",
+    first_inventor: "陈思远",
     inventors: "陈思远 林悦",
     applicant: "某某科技有限公司",
     company: "达利",
@@ -107,6 +108,19 @@ describe("validateAssetForm shared by create and edit", () => {
         baseOptions,
       ),
     ).toBe("终止 / 失效日期不能早于授权日期");
+  });
+
+  it("requires 第一发明人 unless 发明人（全部的人）can supply it", () => {
+    expect(validateAssetForm(makeForm({ first_inventor: "", inventors: "" }), baseOptions)).toBe(
+      "请填写第一发明人",
+    );
+    expect(validateAssetForm(makeForm({ first_inventor: "" }), baseOptions)).toBe("");
+    expect(
+      validateAssetForm(makeForm({ first_inventor: "", inventors: "" }), {
+        ...baseOptions,
+        visible: (key) => key !== "first_inventor",
+      }),
+    ).toBe("");
   });
 
   it("requires center when company has children", () => {

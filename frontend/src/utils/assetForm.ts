@@ -6,6 +6,7 @@ export interface AssetFormModel {
   ip_type: string;
   application_no: string;
   grant_no: string;
+  first_inventor: string;
   inventors: string;
   applicant: string;
   company: string;
@@ -56,7 +57,14 @@ export function validateAssetForm(
   if (!form.name.trim()) return "请填写案件名称";
   if (options.requireAll) {
     if (visible("ip_type") && !form.ip_type) return "请选择专利类型";
-    if (visible("inventors") && !form.inventors.trim()) return "请填写发明人";
+    // 第一发明人为必填；若只填了「发明人（全部的人）」，提交时取首位兜底
+    if (
+      visible("first_inventor") &&
+      !form.first_inventor.trim() &&
+      !(form.inventors || "").trim()
+    ) {
+      return "请填写第一发明人";
+    }
     if (visible("applicant") && !form.applicant.trim()) return "请填写申请人 / 申请单位";
     if (visible("company") && !form.company) return "请选择所属公司";
     if (visible("center") && visible("company")) {

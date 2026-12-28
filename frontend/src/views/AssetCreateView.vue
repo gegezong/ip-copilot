@@ -109,8 +109,8 @@
         <div class="tip-item">
           <span class="tip-index">02</span>
           <div>
-            <div class="tip-title">补全时间与费用</div>
-            <p>申请日、授权日与年费截止日会进入期限提醒，金额与状态可留待后续补充。</p>
+            <div class="tip-title">补全时间与流程</div>
+            <p>申请日、授权日与阶段、法律状态会进入期限提醒，年费金额与状态可留待后续补充。</p>
           </div>
         </div>
         <div class="tip-item">
@@ -183,6 +183,7 @@ const form = reactive({
   ip_type: "发明专利",
   application_no: "",
   grant_no: "",
+  first_inventor: "",
   inventors: "",
   applicant: "",
   company: "达利",
@@ -329,6 +330,9 @@ function parseDisclosure() {
   let count = 0;
   if (found.name && !form.name.trim()) { form.name = found.name; count += 1; }
   if (found.inventors && !form.inventors.trim()) { form.inventors = formatInventors(found.inventors); count += 1; }
+  if (found.inventors && !form.first_inventor.trim()) {
+    form.first_inventor = splitInventors(formatInventors(found.inventors))[0] ?? "";
+  }
   if (found.applicant && !form.applicant.trim()) { form.applicant = found.applicant; count += 1; }
   if (found.application_no && !form.application_no.trim()) {
     form.application_no = found.application_no;
@@ -359,8 +363,8 @@ function buildPayload(draft: boolean): AssetCreateInput {
     company: form.company,
     center: form.center.trim(),
     agency: form.agency,
-    first_inventor: firstInventor(),
-    inventors: formatInventors(form.inventors),
+    first_inventor: form.first_inventor.trim() || firstInventor(),
+    inventors: formatInventors(form.inventors) || form.first_inventor.trim(),
     applicant: form.applicant.trim(),
     owner: form.owner,
     application_no: form.application_no.trim(),

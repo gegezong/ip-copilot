@@ -2,11 +2,11 @@
   <div class="form-sections" :class="{ embedded }">
     <!-- 01 基本信息 -->
     <section class="card group-card">
-      <div class="group-head">
-        <span class="group-index">01</span>
+      <div class="form-group-head">
+        <span class="form-group-index">01</span>
         <div>
-          <h2 class="group-title">基本信息</h2>
-          <p class="group-hint">案件名称、专利类型、发明人与申请主体为必填项。</p>
+          <h2 class="form-group-title">基本信息</h2>
+          <p class="form-group-hint">案件名称、专利类型与申请号是案件的核心标识。</p>
         </div>
       </div>
 
@@ -51,14 +51,61 @@
         </div>
       </div>
 
-      <div :class="rowClass('inventors', 'applicant')">
-        <div v-if="visible('inventors')" class="field">
-          <label>发明人 <span class="required">*</span></label>
-          <InventorInput v-model="form.inventors" placeholder="输入姓名后回车，可继续添加" />
+      <div :class="rowClass('grant_no', 'pledge_status')">
+        <div v-if="visible('grant_no')" class="field">
+          <label>授权号 / 登记号</label>
+          <el-input v-model="form.grant_no" placeholder="授权后补充，如：CN1123..." clearable />
+        </div>
+        <div v-if="visible('pledge_status')" class="field">
+          <label>是否质押</label>
+          <el-select v-model="form.pledge_status">
+            <el-option label="否" value="否" />
+            <el-option label="是" value="是" />
+          </el-select>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div v-if="visible('rd_code')" class="field">
+          <label>RD 编号</label>
+          <el-input v-model="form.rd_code" placeholder="内部研发项目编号（选填）" clearable />
+        </div>
+        <div class="field field-placeholder" aria-hidden="true" />
+      </div>
+    </section>
+
+    <!-- 02 人员与组织归属 -->
+    <section class="card group-card">
+      <div class="form-group-head">
+        <span class="form-group-index">02</span>
+        <div>
+          <h2 class="form-group-title">人员与组织归属</h2>
+          <p class="form-group-hint">发明人、申请主体与公司内部分属不同口径，分开记录。</p>
+        </div>
+      </div>
+
+      <div :class="rowClass('first_inventor', 'applicant')">
+        <div v-if="visible('first_inventor')" class="field">
+          <label>第一发明人 <span class="required">*</span></label>
+          <el-input v-model="form.first_inventor" placeholder="如：陈思远" clearable />
         </div>
         <div v-if="visible('applicant')" class="field">
           <label>申请人 / 申请单位 <span class="required">*</span></label>
           <el-input v-model="form.applicant" placeholder="如：某某科技有限公司" clearable />
+        </div>
+      </div>
+
+      <div v-if="visible('inventors')" class="field-row">
+        <div class="field field-inventors">
+          <label>
+            发明人
+            <span class="field-sublabel">（全部的人）</span>
+          </label>
+          <InventorInput
+            v-model="form.inventors"
+            single-line
+            placeholder="输入姓名后回车，可继续添加"
+          />
         </div>
       </div>
 
@@ -90,9 +137,9 @@
         </div>
       </div>
 
-      <div :class="rowClass('agency', 'grant_no')">
+      <div :class="rowClass('agency', 'owner')">
         <div v-if="visible('agency')" class="field">
-          <label>代理机构</label>
+          <label>代理公司</label>
           <el-select
             v-model="form.agency"
             placeholder="未委托 / 选择代理机构"
@@ -104,34 +151,22 @@
             <el-option v-for="item in agencies" :key="item" :label="item" :value="item" />
           </el-select>
         </div>
-        <div v-if="visible('grant_no')" class="field">
-          <label>授权号 / 登记号</label>
-          <el-input v-model="form.grant_no" placeholder="授权后补充，如：CN1123..." clearable />
-        </div>
-      </div>
-
-      <div :class="rowClass('pledge_status', 'rd_code')">
-        <div v-if="visible('pledge_status')" class="field">
-          <label>是否质押</label>
-          <el-select v-model="form.pledge_status">
-            <el-option label="否" value="否" />
-            <el-option label="是" value="是" />
+        <div v-if="visible('owner')" class="field">
+          <label>案件负责人 <span class="required">*</span></label>
+          <el-select v-model="form.owner" filterable placeholder="请选择负责人">
+            <el-option v-for="item in owners" :key="item" :label="item" :value="item" />
           </el-select>
-        </div>
-        <div v-if="visible('rd_code')" class="field">
-          <label>RD 编号</label>
-          <el-input v-model="form.rd_code" placeholder="内部研发项目编号（选填）" clearable />
         </div>
       </div>
     </section>
 
-    <!-- 02 时间与费用 -->
+    <!-- 03 时间与流程进度 -->
     <section class="card group-card">
-      <div class="group-head">
-        <span class="group-index">02</span>
+      <div class="form-group-head">
+        <span class="form-group-index">03</span>
         <div>
-          <h2 class="group-title">时间与费用</h2>
-          <p class="group-hint">申请日决定年费周期，缴费截止日用于到期提醒。</p>
+          <h2 class="form-group-title">时间与流程进度</h2>
+          <p class="form-group-hint">关键日期、案件阶段、法律状态与流程模板按时间线维护。</p>
         </div>
       </div>
 
@@ -199,62 +234,7 @@
         </div>
       </div>
 
-      <div :class="rowClass('fee_due', 'fee_amount')">
-        <div v-if="visible('fee_due')" class="field">
-          <label>年费缴纳截止日</label>
-          <el-date-picker
-            v-model="form.fee_due"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-            style="width: 100%"
-          />
-        </div>
-        <div v-if="visible('fee_amount')" class="field">
-          <label>年费金额（元）</label>
-          <el-input-number
-            v-model="form.fee_amount"
-            :min="0"
-            :precision="2"
-            :step="100"
-            :controls="false"
-            style="width: 100%"
-            placeholder="0"
-          />
-        </div>
-      </div>
-
-      <div :class="rowClass('fee_status', 'fee_amount')">
-        <div v-if="visible('fee_status')" class="field">
-          <label>年费状态</label>
-          <el-select v-model="form.fee_status" placeholder="未设置">
-            <el-option label="未设置" value="" />
-            <el-option label="待缴纳" value="待处理" />
-            <el-option label="已缴纳" value="已完成" />
-          </el-select>
-        </div>
-        <div v-if="visible('fee_amount')" class="field">
-          <label>年费提醒</label>
-          <p class="field-hint fee-hint">
-            填写截止日后会自动生成一条「年费缴纳」期限，并按系统设置中的预警规则在概览与期限页提醒。
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 03 流程与归属 -->
-    <section class="card group-card">
-      <div class="group-head">
-        <span class="group-index">03</span>
-        <div>
-          <h2 class="group-title">流程与归属</h2>
-          <p class="group-hint">
-            指定初始生命周期状态与流程模板；后续阶段推进、回退与归档由专利管理员在案件详情页操作。
-          </p>
-        </div>
-      </div>
-
-      <div class="field-row">
+      <div :class="rowClass('stage', 'legal_status')">
         <div v-if="visible('stage')" class="field">
           <label>生命周期状态 <span class="required">*</span></label>
           <template v-if="mode === 'edit'">
@@ -289,6 +269,9 @@
           </el-select>
           <span class="field-hint">已与阶段解耦，可按国知局公示口径直接指定</span>
         </div>
+      </div>
+
+      <div class="field-row">
         <div class="field">
           <label>流程模板</label>
           <el-select
@@ -312,15 +295,6 @@
           <p class="field-hint">
             {{ templateHint || "选择后案件详情页将按模板阶段展示流程，可在「系统设置」维护模板。" }}
           </p>
-        </div>
-      </div>
-
-      <div :class="rowClass('owner', 'due_on')">
-        <div v-if="visible('owner')" class="field">
-          <label>案件负责人 <span class="required">*</span></label>
-          <el-select v-model="form.owner" filterable placeholder="请选择负责人">
-            <el-option v-for="item in owners" :key="item" :label="item" :value="item" />
-          </el-select>
         </div>
         <div v-if="visible('due_on')" class="field">
           <label class="field-label-tip">
@@ -351,25 +325,62 @@
       </div>
     </section>
 
-    <!-- 04 交底材料与备注 -->
+    <!-- 04 年费信息 -->
     <section class="card group-card">
-      <div class="group-head">
-        <span class="group-index">04</span>
+      <div class="form-group-head">
+        <span class="form-group-index">04</span>
         <div>
-          <h2 class="group-title">交底材料与备注</h2>
-          <p class="group-hint">
-            {{
-              mode === "create"
-                ? "文件会在案件创建成功后自动上传归档，也可创建后在案件详情页补充。"
-                : "备注与材料说明；材料上传与下载在下方「关联材料」区域。"
-            }}
-          </p>
+          <h2 class="form-group-title">年费信息</h2>
+          <p class="form-group-hint">年费金额、缴纳截止日与缴纳状态单独维护，用于到期提醒。</p>
         </div>
       </div>
 
-      <slot name="materials" />
+      <div :class="rowClass('fee_due', 'fee_amount')">
+        <div v-if="visible('fee_due')" class="field">
+          <label>年费缴纳截止日</label>
+          <el-date-picker
+            v-model="form.fee_due"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            style="width: 100%"
+          />
+        </div>
+        <div v-if="visible('fee_amount')" class="field">
+          <label>年费金额（元）</label>
+          <el-input-number
+            v-model="form.fee_amount"
+            :min="0"
+            :precision="2"
+            :step="100"
+            :controls="false"
+            style="width: 100%"
+            placeholder="0"
+          />
+        </div>
+      </div>
 
-      <div v-if="visible('note')" class="field">
+      <div class="field-row">
+        <div v-if="visible('fee_status')" class="field">
+          <label>年费状态</label>
+          <el-select v-model="form.fee_status" placeholder="未设置">
+            <el-option label="未设置" value="" />
+            <el-option label="待缴纳" value="待处理" />
+            <el-option label="已缴纳" value="已完成" />
+          </el-select>
+        </div>
+        <div class="field">
+          <label>年费提醒</label>
+          <p class="field-hint fee-hint">
+            填写截止日后会自动生成一条「年费缴纳」期限，并按系统设置中的预警规则在概览与期限页提醒。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 备注：普通字段独立成块，不设小标题 -->
+    <div v-if="visible('note')" class="card note-block" :class="{ embedded }">
+      <div class="field">
         <label>备注</label>
         <el-input
           v-model="form.note"
@@ -379,6 +390,18 @@
           placeholder="填写保密要求、特殊期限或代理交接说明"
         />
       </div>
+    </div>
+
+    <!-- 05 关联材料：独立色块卡片，标题与 01-04 同步 -->
+    <section v-if="showMaterials" class="card group-card materials-card">
+      <div class="form-group-head">
+        <span class="form-group-index">05</span>
+        <div>
+          <h2 class="form-group-title">关联材料</h2>
+          <p class="form-group-hint">{{ materialsHint }}</p>
+        </div>
+      </div>
+      <slot name="materials" />
     </section>
   </div>
 </template>
@@ -400,11 +423,16 @@ const props = withDefaults(
     embedded?: boolean;
     canField?: (key: string) => boolean;
     isMasked?: (key: string) => boolean;
+    /** 详情页编辑态已有独立「关联材料」卡片，隐藏组件内 05 分组避免重复 */
+    showMaterials?: boolean;
+    materialsHint?: string;
   }>(),
   {
     embedded: false,
     canField: () => true,
     isMasked: () => false,
+    showMaterials: true,
+    materialsHint: "文件会在案件创建成功后自动上传归档，也可创建后在案件详情页补充。",
   },
 );
 
@@ -480,40 +508,6 @@ const eventDateValue = computed({
   gap: 22px;
 }
 
-.group-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding-bottom: 16px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--line);
-}
-
-.group-index {
-  display: grid;
-  flex: 0 0 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  place-items: center;
-}
-
-.group-title {
-  font-size: var(--fs-md);
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.group-hint {
-  margin-top: 4px;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -527,6 +521,15 @@ const eventDateValue = computed({
   font-weight: 500;
 }
 
+.field-placeholder {
+  pointer-events: none;
+}
+
+.field-sublabel {
+  color: var(--muted-strong);
+  font-weight: 400;
+}
+
 .field-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -535,6 +538,11 @@ const eventDateValue = computed({
 
 .field-row-single {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* 发明人（全部的人）占两列，但高度与单行输入框保持一致 */
+.field-inventors {
+  grid-column: 1 / -1;
 }
 
 .field :deep(.el-select),
@@ -689,6 +697,11 @@ const eventDateValue = computed({
   text-decoration: underline;
 }
 
+/* 备注：独立白底块，无小标题 */
+.note-block > .field {
+  margin-top: 0;
+}
+
 /* 嵌入详情页时以扁平分组呈现，不重复套卡片阴影 */
 .form-sections.embedded {
   gap: 0;
@@ -708,14 +721,29 @@ const eventDateValue = computed({
   border-top: 1px solid var(--line);
 }
 
-.form-sections.embedded .group-head {
+.form-sections.embedded .form-group-head {
   padding-bottom: 12px;
+}
+
+/* 备注嵌入编辑态：与分组之间用分隔线衔接，不套卡片 */
+.note-block.embedded {
+  margin-top: 18px;
+  padding: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 @media (max-width: 640px) {
   .field-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+
+  .field-placeholder {
+    display: none;
   }
 }
 </style>

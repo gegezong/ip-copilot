@@ -2,10 +2,15 @@
 import { computed, ref } from "vue";
 import { splitInventors } from "../utils/format";
 
-const props = defineProps<{
-  modelValue: string;
-  placeholder?: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: string;
+    placeholder?: string;
+    /** 固定单行高度，标签过多时横向滚动，避免撑高表单行 */
+    singleLine?: boolean;
+  }>(),
+  { singleLine: false },
+);
 
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
 
@@ -70,7 +75,7 @@ defineExpose({ focusInput });
 <template>
   <div
     class="inv-input"
-    :class="{ focused }"
+    :class="{ focused, 'single-line': singleLine }"
     @click="focusInput"
   >
     <span
@@ -112,7 +117,7 @@ defineExpose({ focusInput });
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  min-height: 38px;
+  min-height: var(--control-h);
   padding: 4px 10px;
   background: var(--surface);
   border-radius: var(--radius-input);
@@ -127,6 +132,25 @@ defineExpose({ focusInput });
   box-shadow:
     0 0 0 1.5px var(--primary) inset,
     var(--focus-ring);
+}
+
+/* 单行模式：高度与 el-input 一致，标签不折行、超出横向滚动 */
+.inv-input.single-line {
+  flex-wrap: nowrap;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  padding: 3px 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.inv-input.single-line .inv-chip {
+  flex: 0 0 auto;
+}
+
+.inv-input.single-line .inv-editor {
+  flex: 0 0 90px;
 }
 
 .inv-chip {
