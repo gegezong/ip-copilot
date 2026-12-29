@@ -636,7 +636,7 @@ def required_feature(method: str, path: str) -> str | None:
             return "workflow_ops"
         if sub == "progress-events":
             return "progress_map"
-        if sub in ("documents", "communications"):
+        if sub in ("documents", "communications", "lifecycle-events"):
             return "asset_edit"
         return ADMIN_ONLY
     if head == "deadlines":

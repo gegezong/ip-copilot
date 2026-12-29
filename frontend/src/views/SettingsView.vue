@@ -1,4 +1,4 @@
-<template>
+﻿﻿<template>
   <div class="page">
     <section class="page-head">
       <div>
@@ -65,7 +65,7 @@
                 <div>
                   <h2 class="card-title">字段字典</h2>
                   <p class="card-subtitle">
-                    统一管理字段取值与专利案件列表字段；重命名会自动同步已有案件数据。
+                    统一管理字段取值、流程阶段与专利案件列表字段；重命名会自动同步已有案件数据。
                   </p>
                 </div>
               </div>
@@ -89,19 +89,38 @@
                 :aria-selected="dictTab === tab.key"
                 @click="switchDictTab(tab.key)"
               >
+                <AppIcon v-if="tab.icon" :name="tab.icon" :size="13" />
                 {{ tab.label }}
               </button>
             </div>
 
             <div class="row-toolbar">
               <button
+                v-if="dictTab !== 'owners'"
                 class="btn btn-soft btn-small"
                 type="button"
-                @click="dictTab === 'columns' ? openFieldDialog() : addDictRow()"
+                @click="
+                  dictTab === 'columns'
+                    ? openFieldDialog()
+                    : dictTab === 'stage'
+                      ? addStageRow()
+                      : addDictRow()
+                "
               >
                 <AppIcon name="plus" :size="13" />
-                {{ dictTab === "columns" ? "创建字段" : addButtonLabel }}
+                {{
+                  dictTab === "columns"
+                    ? "创建字段"
+                    : dictTab === "stage"
+                      ? "新增阶段"
+                      : addButtonLabel
+                }}
               </button>
+              <span
+                v-if="dictTab === 'stage'"
+                class="tag tag-beige"
+                >{{ stageRows.length }} 个阶段</span
+              >
               <span class="row-note">{{ dictNote }}</span>
             </div>
 
@@ -423,8 +442,140 @@
               </div>
             </template>
 
+            <!-- 流程阶段：原独立卡片并入，含排序 / 说明 / 流转规则 -->
+            <template v-else-if="dictTab === 'stage'">
+              <ul class="opt-list stage-list">
+                <li
+                  v-for="(row, index) in stageRows"
+                  :key="row.key"
+                  class="opt-row stage-row"
+                >
+                  <span class="opt-index">{{ index + 1 }}</span>
+                  <div class="stage-move">
+                    <button
+                      class="icon-action"
+                      type="button"
+                      :disabled="index === 0"
+                      title="上移"
+                      @click="moveStage(index, -1)"
+                    >
+                      <AppIcon
+                        name="chevron-down"
+                        :size="15"
+                        :stroke-width="2.6"
+                        class="flip"
+                      />
+                    </button>
+                    <button
+                      class="icon-action"
+                      type="button"
+                      :disabled="index === stageRows.length - 1"
+                      title="下移"
+                      @click="moveStage(index, 1)"
+                    >
+                      <AppIcon
+                        name="chevron-down"
+                        :size="15"
+                        :stroke-width="2.6"
+                      />
+                    </button>
+                  </div>
+                  <el-input
+                    v-model="row.name"
+                    size="small"
+                    class="opt-name"
+                    placeholder="阶段名称"
+                    maxlength="64"
+                  />
+                  <el-input
+                    v-model="row.hint"
+                    size="small"
+                    class="stage-hint"
+                    placeholder="阶段说明（展示在流程看板）"
+                    maxlength="128"
+                  />
+                  <span class="opt-usage" :class="{ used: row.usage_count > 0 }">
+                    {{
+                      row.usage_count > 0
+                        ? `${row.usage_count} 件在用`
+                        : "未被使用"
+                    }}
+                  </span>
+                  <el-switch v-model="row.enabled" size="small" />
+                  <button
+                    class="icon-action"
+                    type="button"
+                    :disabled="row.usage_count > 0 || isProtectedStage(row.name)"
+                    :title="
+                      isProtectedStage(row.name)
+                        ? '系统保留阶段，无法删除'
+                        : row.usage_count > 0
+                          ? '仍被案件引用，无法删除'
+                          : '删除阶段'
+                    "
+                    @click="removeStageRow(index)"
+                  >
+                    <AppIcon name="trash" :size="14" />
+                  </button>
+                </li>
+              </ul>
+
+              <div class="rule-bar">
+                <label class="rule-item">
+                  <span class="rule-text">
+                    <strong>允许阶段回退</strong>
+                    <em>关闭后不能退回上一阶段</em>
+                  </span>
+                  <el-switch v-model="policyForm.allow_back" size="small" />
+                </label>
+                <label class="rule-item">
+                  <span class="rule-text">
+                    <strong>变更必须填写说明</strong>
+                    <em>每次流转都要填写说明</em>
+                  </span>
+                  <el-switch v-model="policyForm.require_note" size="small" />
+                </label>
+              </div>
+            </template>
+
+            <!-- 负责人：来自团队成员名单，仅查看，在人员管理中维护 -->
+            <template v-else-if="dictTab === 'owners'">
+              <div v-if="ownersLoading && !ownersLoadedOnce" class="opt-empty">
+                正在加载负责人名单…
+              </div>
+              <template v-else>
+                <div class="owner-panel">
+                  <div class="owner-chips">
+                    <span
+                      v-for="name in ownerNames"
+                      :key="name"
+                      class="owner-chip"
+                    >
+                      <AppIcon name="user" :size="13" />
+                      {{ name }}
+                    </span>
+                    <span v-if="!ownerNames.length" class="opt-empty">
+                      暂无启用的团队成员，请先在人员管理中添加成员。
+                    </span>
+                  </div>
+                  <button
+                    class="btn btn-soft btn-small"
+                    type="button"
+                    @click="router.push('/team')"
+                  >
+                    <AppIcon name="team" :size="13" />
+                    前往人员管理维护
+                  </button>
+                </div>
+              </template>
+            </template>
+
             <!-- 产权类别 / 法律状态 / 代理公司：平铺列表 -->
-            <ul v-else class="opt-list">
+            <ul
+              v-else
+              class="opt-list"
+              :class="{ 'two-col': dictTab === 'legal_status' }"
+            >
               <li
                 v-for="(row, index) in dictRows"
                 :key="row.key"
@@ -469,7 +620,7 @@
               </li>
             </ul>
 
-            <div class="card-actions">
+            <div v-if="dictTab !== 'owners'" class="card-actions">
               <template v-if="dictTab === 'columns'">
                 <button
                   class="btn btn-primary btn-small"
@@ -484,6 +635,24 @@
                   type="button"
                   :disabled="columnsSaving"
                   @click="resetColumns"
+                >
+                  还原
+                </button>
+              </template>
+              <template v-else-if="dictTab === 'stage'">
+                <button
+                  class="btn btn-primary btn-small"
+                  type="button"
+                  :disabled="stageSaving || !stageCardDirty"
+                  @click="saveStages"
+                >
+                  {{ stageSaving ? "保存中…" : "保存流程设置" }}
+                </button>
+                <button
+                  class="btn btn-ghost btn-small"
+                  type="button"
+                  :disabled="stageSaving"
+                  @click="resetStages"
                 >
                   还原
                 </button>
@@ -506,151 +675,6 @@
                   还原
                 </button>
               </template>
-            </div>
-          </section>
-
-          <!-- 流程阶段 -->
-          <section id="sec-stage" class="card setting-card">
-            <div class="card-head">
-              <div class="card-heading">
-                <span class="card-badge">
-                  <AppIcon name="route" :size="17" />
-                </span>
-                <div>
-                  <h2 class="card-title">工作流程阶段</h2>
-                  <p class="card-subtitle">
-                    定义案件从撰写到授权的内部流程阶段与顺序，驱动流程看板与概览漏斗；法律状态为独立字段，可单独维护。
-                  </p>
-                </div>
-              </div>
-              <span class="tag tag-beige">{{ stageRows.length }} 个阶段</span>
-            </div>
-
-            <div class="row-toolbar">
-              <button
-                class="btn btn-soft btn-small"
-                type="button"
-                @click="addStageRow"
-              >
-                <AppIcon name="plus" :size="13" />
-                新增阶段
-              </button>
-              <span class="row-note">
-                「已授权 / 已驳回 /
-                已失效」为系统保留的归档阶段，不可重命名，但可调整顺序与说明。
-              </span>
-            </div>
-
-            <ul class="opt-list stage-list">
-              <li
-                v-for="(row, index) in stageRows"
-                :key="row.key"
-                class="opt-row stage-row"
-              >
-                <span class="opt-index">{{ index + 1 }}</span>
-                <div class="stage-move">
-                  <button
-                    class="icon-action"
-                    type="button"
-                    :disabled="index === 0"
-                    title="上移"
-                    @click="moveStage(index, -1)"
-                  >
-                    <AppIcon
-                      name="chevron-down"
-                      :size="15"
-                      :stroke-width="2.6"
-                      class="flip"
-                    />
-                  </button>
-                  <button
-                    class="icon-action"
-                    type="button"
-                    :disabled="index === stageRows.length - 1"
-                    title="下移"
-                    @click="moveStage(index, 1)"
-                  >
-                    <AppIcon
-                      name="chevron-down"
-                      :size="15"
-                      :stroke-width="2.6"
-                    />
-                  </button>
-                </div>
-                <el-input
-                  v-model="row.name"
-                  size="small"
-                  class="opt-name"
-                  placeholder="阶段名称"
-                  maxlength="64"
-                />
-                <el-input
-                  v-model="row.hint"
-                  size="small"
-                  class="stage-hint"
-                  placeholder="阶段说明（展示在流程看板）"
-                  maxlength="128"
-                />
-                <span class="opt-usage" :class="{ used: row.usage_count > 0 }">
-                  {{
-                    row.usage_count > 0
-                      ? `${row.usage_count} 件在用`
-                      : "未被使用"
-                  }}
-                </span>
-                <el-switch v-model="row.enabled" size="small" />
-                <button
-                  class="icon-action"
-                  type="button"
-                  :disabled="row.usage_count > 0 || isProtectedStage(row.name)"
-                  :title="
-                    isProtectedStage(row.name)
-                      ? '系统保留阶段，无法删除'
-                      : row.usage_count > 0
-                        ? '仍被案件引用，无法删除'
-                        : '删除阶段'
-                  "
-                  @click="removeStageRow(index)"
-                >
-                  <AppIcon name="trash" :size="14" />
-                </button>
-              </li>
-            </ul>
-
-            <div class="rule-bar">
-              <label class="rule-item">
-                <span class="rule-text">
-                  <strong>允许阶段回退</strong>
-                  <em>关闭后不能退回上一阶段</em>
-                </span>
-                <el-switch v-model="policyForm.allow_back" size="small" />
-              </label>
-              <label class="rule-item">
-                <span class="rule-text">
-                  <strong>变更必须填写说明</strong>
-                  <em>每次流转都要填写说明</em>
-                </span>
-                <el-switch v-model="policyForm.require_note" size="small" />
-              </label>
-            </div>
-
-            <div class="card-actions">
-              <button
-                class="btn btn-primary btn-small"
-                type="button"
-                :disabled="stageSaving || !stageCardDirty"
-                @click="saveStages"
-              >
-                {{ stageSaving ? "保存中…" : "保存流程设置" }}
-              </button>
-              <button
-                class="btn btn-ghost btn-small"
-                type="button"
-                :disabled="stageSaving"
-                @click="resetStages"
-              >
-                还原
-              </button>
             </div>
           </section>
 
@@ -1057,6 +1081,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useRouter } from "vue-router";
 
 import AppIcon from "@/components/AppIcon.vue";
 import NotifySettingsPanel from "@/components/NotifySettingsPanel.vue";
@@ -1112,7 +1137,6 @@ const tocGroups: TocGroup[] = [
     label: "基础数据",
     items: [
       { id: "sec-dict", title: "字段字典", icon: "list" },
-      { id: "sec-stage", title: "工作流程阶段", icon: "route" },
       { id: "sec-template", title: "流程模板", icon: "grid" },
     ],
   },
@@ -1159,14 +1183,16 @@ function onSettingsScroll() {
   activeSection.value = current;
 }
 
-type DictTabKey = DictGroup | "columns";
+type DictTabKey = DictGroup | "columns" | "owners";
 
-const dictTabs: { key: DictTabKey; label: string }[] = [
-  { key: "ip_type", label: "产权类别" },
-  { key: "legal_status", label: "法律状态" },
-  { key: "company", label: "全部公司" },
-  { key: "agency", label: "代理公司" },
-  { key: "columns", label: "列表字段" },
+const dictTabs: { key: DictTabKey; label: string; icon: string }[] = [
+  { key: "ip_type", label: "产权类别", icon: "tag" },
+  { key: "company", label: "全部公司", icon: "group" },
+  { key: "agency", label: "代理公司", icon: "globe" },
+  { key: "owners", label: "负责人", icon: "team" },
+  { key: "stage", label: "流程阶段", icon: "route" },
+  { key: "legal_status", label: "法律状态", icon: "shield" },
+  { key: "columns", label: "列表全字段", icon: "columns" },
 ];
 const dictTab = ref<DictTabKey>("ip_type");
 const dictRows = ref<EditableRow[]>([]);
@@ -1174,6 +1200,30 @@ const dictRows = ref<EditableRow[]>([]);
 const companyRows = ref<EditableRow[]>([]);
 const centerRows = ref<EditableRow[]>([]);
 const dictSaving = ref(false);
+
+const router = useRouter();
+
+// 负责人：来自团队成员（启用状态），仅查看，在人员管理中维护
+const ownerNames = ref<string[]>([]);
+const ownersLoading = ref(false);
+const ownersLoadedOnce = ref(false);
+
+async function loadOwners() {
+  if (ownersLoading.value) return;
+  ownersLoading.value = true;
+  try {
+    const team = await api.team();
+    ownerNames.value = team.members
+      .filter((member) => member.active !== false)
+      .map((member) => member.name)
+      .filter(Boolean);
+    ownersLoadedOnce.value = true;
+  } catch {
+    /* 加载失败保留旧名单 */
+  } finally {
+    ownersLoading.value = false;
+  }
+}
 
 // 专利案件列表字段：内置列开关/排序/改名 + 自定义列增删
 const columnRows = ref<AssetColumn[]>([]);
@@ -1468,10 +1518,12 @@ function sameRows(a: EditableRow[], b: EditableRow[]): boolean {
 }
 
 const dictSnapshot = computed(() =>
-  dictTab.value === "columns" ? [] : snapshot(dictTab.value),
+  dictTab.value === "columns" || dictTab.value === "owners"
+    ? []
+    : snapshot(dictTab.value),
 );
 const dictDirty = computed(() => {
-  if (dictTab.value === "columns") return false;
+  if (dictTab.value === "columns" || dictTab.value === "owners") return false;
   if (dictTab.value === "company") {
     return (
       !sameRows(companyRows.value, snapshot("company")) ||
@@ -1496,6 +1548,12 @@ const dictNote = computed(() => {
   }
   if (dictTab.value === "agency") {
     return "管理案件录入与筛选可选择的代理机构；停用或删除仍被案件引用的代理公司会被拒绝。";
+  }
+  if (dictTab.value === "stage") {
+    return "「已授权 / 已驳回 / 已失效」为系统保留的归档阶段，不可重命名，但可调整顺序与说明。";
+  }
+  if (dictTab.value === "owners") {
+    return "负责人来自团队成员名单（仅显示启用成员），在人员管理中维护，此处仅查看。";
   }
   return "停用或删除仍被案件引用的选项时会被系统拒绝，请先迁移案件。";
 });
@@ -1547,16 +1605,25 @@ const feeDirty = computed(() => {
 
 function switchDictTab(group: DictTabKey) {
   if (group === dictTab.value) return;
-  if (dictDirty.value || columnsDirty.value) {
+  if (dictDirty.value || columnsDirty.value || stageCardDirty.value) {
     ElMessage.warning("当前分组有未保存的修改，请先保存或还原");
     return;
   }
   dictTab.value = group;
+  if (group === "owners") {
+    void loadOwners();
+    return;
+  }
   if (group !== "columns") resetDict();
 }
 
 function resetDict() {
-  if (dictTab.value === "columns") return;
+  if (dictTab.value === "columns" || dictTab.value === "owners") return;
+  if (dictTab.value === "stage") {
+    stageRows.value = snapshot("stage");
+    resetPolicy();
+    return;
+  }
   if (dictTab.value === "company") {
     companyRows.value = snapshot("company");
     centerRows.value = snapshot("center");
@@ -1696,7 +1763,7 @@ function validateRows(rows: EditableRow[]): string {
 }
 
 async function saveDict() {
-  if (dictTab.value === "columns") return;
+  if (dictTab.value === "columns" || dictTab.value === "owners") return;
   const isCompany = dictTab.value === "company";
   const groups = isCompany
     ? [companyRows.value, centerRows.value]
@@ -2119,6 +2186,10 @@ onBeforeUnmount(() => {
 
 .seg-tab {
   flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 6px 14px;
   white-space: nowrap;
   border: 0;
@@ -2131,6 +2202,14 @@ onBeforeUnmount(() => {
     background 0.16s ease,
     color 0.16s ease,
     box-shadow 0.16s ease;
+}
+
+/* 页签内图标：固定占位并与文字垂直居中，避免基线错位 */
+.seg-tab :deep(svg) {
+  flex: 0 0 auto;
+  display: block;
+  margin: 0;
+  vertical-align: middle;
 }
 
 .seg-tab:hover {
@@ -2164,6 +2243,47 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 法律状态选项较多，双列平铺；按序号先左列后右列 */
+.opt-list.two-col {
+  display: block;
+  columns: 2;
+  column-gap: 14px;
+}
+
+.opt-list.two-col .opt-row {
+  break-inside: avoid;
+  margin-bottom: 6px;
+}
+
+/* 负责人页签：只读成员标签 */
+.owner-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.owner-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.owner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.owner-chip :deep(svg) {
+  color: var(--primary);
 }
 
 .opt-row {
@@ -3201,6 +3321,10 @@ onBeforeUnmount(() => {
   .seg-tab {
     flex: 0 0 auto;
     padding: 6px 12px;
+  }
+
+  .opt-list.two-col {
+    columns: 1;
   }
 
   .opt-row {

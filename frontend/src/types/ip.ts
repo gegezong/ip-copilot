@@ -114,6 +114,52 @@ export interface AssetTransition {
   created_at: string;
 }
 
+/** 生命周期事件账本：只追加，不可编辑或删除 */
+export interface LifecycleEvent {
+  id: number;
+  asset_id: number;
+  event_type: string;
+  event_label: string;
+  occurred_on: string | null;
+  date_field: string;
+  from_status: string;
+  to_status: string;
+  from_stage: string;
+  to_stage: string;
+  operator: string;
+  note: string;
+  source: string;
+  source_label: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface LifecycleAction {
+  key: string;
+  label: string;
+  group: string;
+  date_label: string;
+  to_status: string;
+  tone: string;
+  hint: string;
+  requires_date: boolean;
+  requires_note: boolean;
+  recommended: boolean;
+  allow_due: boolean;
+  follow_up_title: string;
+}
+
+export interface LifecycleSummary {
+  total: number;
+  latest: LifecycleEvent | null;
+  has_rejection: boolean;
+  has_review: boolean;
+  is_terminal: boolean;
+  is_rejected: boolean;
+  headline: string;
+  hint: string;
+}
+
 export interface WorkflowContext {
   template_id: number | null;
   template_name: string;
@@ -195,6 +241,9 @@ export interface AssetDetail extends AssetBrief {
   flow_condition: StageFlowItem | null;
   workflow: WorkflowContext;
   transitions: AssetTransition[];
+  lifecycle_events: LifecycleEvent[];
+  lifecycle_actions: LifecycleAction[];
+  lifecycle_summary: LifecycleSummary;
 }
 
 export interface CommunicationLog {

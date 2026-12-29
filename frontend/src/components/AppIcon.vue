@@ -27,6 +27,8 @@ const props = withDefaults(
 );
 
 const ICONS: Record<string, string[]> = {
+  columns: ["M4 5h16v14H4z", "M12 5v14"],
+  shield: ["M12 3l7 3v5c0 5-3.4 8.2-7 10-3.6-1.8-7-5-7-10V6z", "M9 11.5l2 2 4-4"],
   overview: ["M3 3h7v7H3z", "M14 3h7v7h-7z", "M3 14h7v7H3z", "M14 14h7v7h-7z"],
   cases: [
     "M7 3h7l4 4v14H7z",

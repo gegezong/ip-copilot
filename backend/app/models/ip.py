@@ -193,6 +193,38 @@ class Activity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class AssetLifecycleEvent(Base):
+    """生命周期事件账本（append-only）。
+
+    每个有法律意义的时间点登记为一条独立事件：申请提交、授权、驳回通知、
+    复审请求 / 恢复 / 维持、撤回 / 放弃 / 终止 / 届满 / 无效、日期更正。
+
+    硬性约束：**不更新、不删除**。后续处置一律追加新事件，因此驳回通知日期、
+    复审决定日期等历史节点不会被覆盖或消失。主表 `rejected_on` /
+    `terminated_on` 只是由事件同步出的"当前生效快照"。
+    """
+
+    __tablename__ = "asset_lifecycle_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("ip_assets.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(32), index=True)
+    # 冗余存一份事件名称：字典文案调整后历史记录的语义不漂移
+    event_label: Mapped[str] = mapped_column(String(64), default="")
+    occurred_on: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    date_field: Mapped[str] = mapped_column(String(32), default="")
+    from_status: Mapped[str] = mapped_column(String(32), default="")
+    to_status: Mapped[str] = mapped_column(String(32), default="")
+    from_stage: Mapped[str] = mapped_column(String(32), default="")
+    to_stage: Mapped[str] = mapped_column(String(32), default="")
+    operator: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(String(256), default="")
+    # form / action / import / legacy / correction
+    source: Mapped[str] = mapped_column(String(24), default="action", index=True)
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class AssetTransition(Base):
     """专利管理员对案件阶段 / 法律状态的结构化变更记录（可审计）。"""
 

@@ -469,6 +469,105 @@
         </div>
       </section>
 
+      <!-- 生命周期事件账本：驳回 / 复审 / 恢复 / 终止的完整闭环 -->
+      <section v-if="asset" id="lifecycle-card" class="card lifecycle-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">生命周期事件</h2>
+            <p class="card-subtitle">
+              每个时间节点只追加、不覆盖；下方时间线是案件从申请到结案的完整账本。
+            </p>
+          </div>
+          <span class="tag tag-beige">{{ asset.lifecycle_events.length }} 个节点</span>
+        </div>
+
+        <div
+          class="lc-status"
+          :class="{
+            'is-rejected': asset.lifecycle_summary.is_rejected,
+            'is-terminal': asset.lifecycle_summary.is_terminal,
+          }"
+        >
+          <AppIcon name="info" :size="15" />
+          <div>
+            <strong>{{ asset.lifecycle_summary.headline }}</strong>
+            <p>{{ asset.lifecycle_summary.hint }}</p>
+          </div>
+        </div>
+
+        <div v-if="asset.lifecycle_actions.length" class="lc-actions">
+          <div class="lc-actions-head">
+            <span class="lc-actions-title">下一步可以做什么</span>
+            <span v-if="!session.can('asset_edit')" class="lc-actions-tip">
+              当前账号无「编辑案件」权限，仅可查看
+            </span>
+          </div>
+          <div v-if="session.can('asset_edit')" class="lc-action-list">
+            <button
+              v-for="action in asset.lifecycle_actions"
+              :key="action.key"
+              type="button"
+              class="lc-action-btn"
+              :class="[action.tone, { recommended: action.recommended }]"
+              :title="action.hint"
+              @click="openLifecycleAction(action)"
+            >
+              <span class="lc-action-label">{{ action.label }}</span>
+              <span
+                v-if="action.to_status && action.to_status !== asset.legal_status"
+                class="lc-action-to"
+              >
+                → {{ action.to_status }}
+              </span>
+              <AppIcon name="arrow-right" :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div class="lc-timeline">
+          <div
+            v-for="(event, index) in asset.lifecycle_events"
+            :key="event.id"
+            class="lc-event"
+            :class="[
+              event.event_type === 'correction'
+                ? 'tone-info'
+                : event.event_type === 'rejection' || event.event_type === 'review_upheld'
+                  ? 'tone-danger'
+                  : 'tone-default',
+            ]"
+          >
+            <span class="lc-event-dot" :class="{ latest: index === 0 }" />
+            <div class="lc-event-body">
+              <div class="lc-event-top">
+                <span class="lc-event-date">{{ lifecycleEventDate(event) }}</span>
+                <span class="lc-event-label">{{ event.event_label }}</span>
+                <span v-if="index === 0" class="lc-latest">最近</span>
+                <span class="lc-event-source">{{ event.source_label }}</span>
+              </div>
+              <div
+                v-if="event.to_status && event.to_status !== event.from_status"
+                class="lc-event-meta"
+              >
+                法律状态 {{ event.from_status || "–" }} → {{ event.to_status }}
+                <template v-if="event.to_stage">
+                  · 阶段 {{ event.from_stage || "–" }} → {{ event.to_stage }}
+                </template>
+              </div>
+              <div v-if="event.note" class="lc-event-note">{{ event.note }}</div>
+              <div class="lc-event-foot">
+                <span>操作人 {{ event.operator || "未记录" }}</span>
+                <span>登记于 {{ formatDateTime(event.created_at) }}</span>
+                <span class="lc-immutable">历史节点不可覆盖</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="!asset.lifecycle_events.length" class="lc-empty">
+            尚无生命周期事件。在编辑信息中登记驳回 / 终止日期，或使用上方处置动作后，时间线会自动生成。
+          </div>
+        </div>
+      </section>
+
       <!-- 节点详情浮层 -->
       <Teleport to="body">
         <div
@@ -632,6 +731,76 @@
         </template>
       </el-dialog>
 
+      <!-- 登记生命周期事件：把「填完日期之后做什么」做成可执行动作 -->
+      <el-dialog
+        v-model="lifecycleDialog.visible"
+        :title="`登记 · ${lifecycleDialog.action?.label || '生命周期事件'}`"
+        width="480px"
+        append-to-body
+        :close-on-click-modal="false"
+      >
+        <div class="lc-form">
+          <p class="lc-form-hint">{{ lifecycleDialog.action?.hint }}</p>
+          <div class="lc-form-field">
+            <label>
+              {{ lifecycleDialog.action?.date_label || "事件日期" }}
+              <span class="required">*</span>
+            </label>
+            <el-date-picker
+              v-model="lifecycleDialog.occurred_on"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="选择日期"
+              style="width: 100%"
+            />
+          </div>
+          <div v-if="lifecycleDialog.action?.allow_due" class="lc-form-field">
+            <label>{{ lifecycleDialog.action.follow_up_title || "跟进截止日" }}</label>
+            <el-date-picker
+              v-model="lifecycleDialog.due_on"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="选填，登记后生成一条跟进期限"
+              style="width: 100%"
+            />
+            <p class="lc-form-field-hint">填写后会在期限管理中生成提醒，形成可跟踪的待办。</p>
+          </div>
+          <div class="lc-form-field">
+            <label>
+              事件说明
+              <span v-if="lifecycleDialog.action?.requires_note" class="required">*</span>
+            </label>
+            <el-input
+              v-model="lifecycleDialog.note"
+              type="textarea"
+              :rows="3"
+              maxlength="200"
+              show-word-limit
+              placeholder="例如：收到驳回通知书，拟在法定期限内提出复审请求"
+            />
+          </div>
+          <p class="lc-form-operator">
+            操作人：<span>{{ settingsStore.currentOperator || "–" }}</span>
+          </p>
+          <p class="lc-form-note">
+            登记后将以新事件追加到时间线；此前的驳回通知日期等历史节点不会被覆盖或删除。
+          </p>
+        </div>
+        <template #footer>
+          <button class="btn btn-ghost" type="button" @click="lifecycleDialog.visible = false">
+            取消
+          </button>
+          <button
+            class="btn btn-primary"
+            type="button"
+            :disabled="lifecycleDialog.saving"
+            @click="confirmLifecycleEvent"
+          >
+            {{ lifecycleDialog.saving ? "登记中…" : "确认登记" }}
+          </button>
+        </template>
+      </el-dialog>
+
       <!-- 悬浮提示 -->
       <Teleport to="body">
         <div
@@ -675,6 +844,7 @@
                     type="button"
                     @click="toggleEdit"
                   >
+                    <AppIcon name="pencil" :size="13" />
                     编辑信息
                   </button>
                   <button
@@ -683,6 +853,7 @@
                     type="button"
                     @click="deleteAssetHere"
                   >
+                    <AppIcon name="trash" :size="13" />
                     删除案件
                   </button>
                 </template>
@@ -1134,10 +1305,10 @@
             <div class="card-head">
               <h2 class="card-title">当前待办/期限</h2>
               <button
-                v-if="session.can('todo_manage')"
+                v-if="session.can('deadline_manage')"
                 class="btn btn-ghost btn-small"
                 type="button"
-                @click="createTodoForAsset"
+                @click="openDeadlineCreate"
               >
                 <AppIcon name="plus" :size="13" />
                 新增期限
@@ -1174,14 +1345,6 @@
               立即办理
               <AppIcon name="arrow-right" :size="15" />
             </button>
-            <router-link
-              v-else
-              class="btn btn-soft next-btn"
-              :to="`/todos?asset_id=${asset.id}`"
-            >
-              查看本案件待办
-              <AppIcon name="arrow-right" :size="15" />
-            </router-link>
           </div>
 
           <div class="card comm-card">
@@ -1386,6 +1549,13 @@
     @close="handleOpen = false"
     @submitted="onDeadlineHandled"
   />
+
+  <!-- 页内新增期限：锁定当前案件，保存后详情与期限管理同步可见 -->
+  <DeadlineFormDialog
+    v-model="deadlineCreateOpen"
+    :preset-asset="deadlinePreset"
+    @saved="onDeadlineCreated"
+  />
 </template>
 
 <script setup lang="ts">
@@ -1404,6 +1574,7 @@ import AppIcon from "@/components/AppIcon.vue";
 import AssetFormSections from "@/components/AssetFormSections.vue";
 import AssetOverdueDialog from "@/components/AssetOverdueDialog.vue";
 import DeadlineHandleDialog from "@/components/DeadlineHandleDialog.vue";
+import DeadlineFormDialog from "@/components/DeadlineFormDialog.vue";
 import ProgressMapPanel from "@/components/ProgressMapPanel.vue";
 import StatusTag from "@/components/StatusTag.vue";
 import { api } from "@/api/client";
@@ -1414,6 +1585,8 @@ import type {
   AssetDetail,
   CommunicationLog,
   DeadlineHandleItem,
+  LifecycleAction,
+  LifecycleEvent,
   StageFlowItem,
   TransitionAction,
 } from "@/types/ip";
@@ -1945,6 +2118,68 @@ async function confirmAdvance() {
   }
 }
 
+// 生命周期事件处置：填完驳回日期后，从这里继续走复审 / 恢复 / 结案
+const lifecycleDialog = reactive({
+  visible: false,
+  action: null as LifecycleAction | null,
+  occurred_on: "",
+  due_on: "",
+  note: "",
+  saving: false,
+});
+
+function openLifecycleAction(action: LifecycleAction) {
+  if (!session.can("asset_edit")) return;
+  Object.assign(lifecycleDialog, {
+    visible: true,
+    action,
+    occurred_on: "",
+    due_on: "",
+    note: "",
+  });
+}
+
+async function confirmLifecycleEvent() {
+  const action = lifecycleDialog.action;
+  const current = asset.value;
+  if (!action || !current || lifecycleDialog.saving) return;
+  if (!lifecycleDialog.occurred_on) {
+    ElMessage.warning(`请选择${action.date_label}`);
+    return;
+  }
+  if (action.requires_note && !lifecycleDialog.note.trim()) {
+    ElMessage.warning("请填写事件说明");
+    return;
+  }
+  lifecycleDialog.saving = true;
+  try {
+    await api.createLifecycleEvent(current.id, {
+      event_type: action.key,
+      occurred_on: lifecycleDialog.occurred_on,
+      note: lifecycleDialog.note.trim() || undefined,
+      due_on: lifecycleDialog.due_on || undefined,
+    });
+    lifecycleDialog.visible = false;
+    ElMessage.success(`已登记「${action.label}」，历史节点保留`);
+    // silent 重载保留滚动位置，时间线与下一步动作同步刷新
+    await load(true);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "登记失败");
+  } finally {
+    lifecycleDialog.saving = false;
+  }
+}
+
+/** 事件日期沿用案件字段权限：隐藏 / 脱敏时只显示年份，不泄露完整日期 */
+function lifecycleEventDate(event: LifecycleEvent): string {
+  if (!event.occurred_on) return "–";
+  const key = event.date_field;
+  if (key && (!session.canCaseField(key) || session.isCaseFieldMasked(key))) {
+    return `${event.occurred_on.slice(0, 4)}-**-**`;
+  }
+  return event.occurred_on;
+}
+
 function showTip(step: FlowNode, event: Event) {
   const trigger = event.currentTarget as HTMLElement | null;
   if (!trigger || nodeDetail.visible) return;
@@ -2392,10 +2627,23 @@ function commTone(kind: string): string {
   return "tag-gray";
 }
 
-// 跳转期限管理页并自动打开「新增期限」对话框，预选当前案件
-function createTodoForAsset() {
-  if (!asset.value) return;
-  void router.push(`/deadlines?asset_id=${asset.value.id}`);
+// 页内新增期限：锁定当前案件，保存后详情与「期限管理」页同步可见
+const deadlineCreateOpen = ref(false);
+const deadlinePreset = ref<{ id: number; label: string } | null>(null);
+
+function openDeadlineCreate() {
+  const current = asset.value;
+  if (!current) return;
+  deadlinePreset.value = {
+    id: current.id,
+    label: `${current.name}${current.case_no ? `（${current.case_no}）` : ""}`,
+  };
+  deadlineCreateOpen.value = true;
+}
+
+async function onDeadlineCreated() {
+  // silent 重载保留滚动位置，「当前待办/期限」卡片立即出现新期限
+  await load(true);
 }
 
 function openCommDialog() {
@@ -2947,11 +3195,53 @@ onUnmounted(() => {
   margin-bottom: 12px;
 }
 
+/* 案件信息卡头部按钮：胶囊描边 + 图标，轻量不抢视觉 */
+.info-card .card-actions {
+  gap: 8px;
+}
+
 .info-card .card-actions .btn-small {
   height: 28px;
-  padding-top: 0;
-  padding-bottom: 0;
+  padding: 0 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
   font-family: "Microsoft YaHei", "微软雅黑", sans-serif;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.info-card .card-actions .btn-small svg {
+  flex: none;
+}
+
+.info-card .card-actions .btn-ghost {
+  border-color: #dfe2d7;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.info-card .card-actions .btn-ghost:hover {
+  border-color: rgba(101, 133, 92, 0.38);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.info-card .card-actions .btn-danger-ghost {
+  border-color: rgba(180, 84, 74, 0.26);
+  background: transparent;
+}
+
+.info-card .card-actions .btn-danger-ghost:hover {
+  border-color: rgba(180, 84, 74, 0.55);
+  background: rgba(180, 84, 74, 0.08);
+  color: var(--red-ink);
 }
 
 /* 卡片内小节标题：统一深绿竖条 + 细分隔线，紧凑控制整卡高度 */
@@ -3656,6 +3946,270 @@ onUnmounted(() => {
 /* 05 关联材料卡片：编号标题与编辑表单 01-04 同步，标题下方留出与上传区的间距 */
 .card > .form-group-head {
   margin-bottom: 18px;
+}
+
+/* ===== 生命周期事件账本 ===== */
+.lc-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+
+.lc-status :deep(svg) {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.lc-status strong {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.lc-status p {
+  margin: 3px 0 0;
+}
+
+.lc-status.is-rejected {
+  border-color: #d8c39b;
+  background: #fdf8ef;
+}
+
+.lc-status.is-rejected :deep(svg) {
+  color: #a9762c;
+}
+
+.lc-status.is-terminal {
+  border-color: var(--line-strong);
+}
+
+.lc-actions {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.lc-actions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.lc-actions-title {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.lc-actions-tip {
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+}
+
+.lc-action-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lc-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.lc-action-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.lc-action-btn.recommended {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.lc-action-btn.danger:not(.recommended) {
+  color: var(--red-ink);
+}
+
+.lc-action-to {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.lc-timeline {
+  margin-top: 18px;
+  padding-left: 6px;
+}
+
+.lc-event {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 0 0 16px 16px;
+  border-left: 1px solid var(--line);
+}
+
+.lc-event:last-child {
+  padding-bottom: 0;
+  border-left-color: transparent;
+}
+
+.lc-event-dot {
+  position: absolute;
+  top: 4px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.lc-event-dot.latest {
+  background: var(--primary);
+}
+
+.lc-event.tone-danger .lc-event-dot {
+  background: var(--red-ink);
+}
+
+.lc-event.tone-info .lc-event-dot {
+  background: #a9762c;
+}
+
+.lc-event-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.lc-event-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lc-event-date {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lc-event-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.lc-latest {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+}
+
+.lc-event-source {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.lc-event-meta,
+.lc-event-note {
+  margin-top: 5px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.lc-event-note {
+  color: var(--ink-2);
+}
+
+.lc-event-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.lc-immutable {
+  color: var(--primary);
+}
+
+.lc-empty {
+  padding: 16px;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+/* 事件登记弹窗 */
+.lc-form-hint {
+  margin: 0 0 14px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.lc-form-field {
+  margin-bottom: 14px;
+}
+
+.lc-form-field label {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.lc-form-field .required {
+  color: var(--red-ink);
+}
+
+.lc-form-field-hint,
+.lc-form-operator,
+.lc-form-note {
+  margin: 6px 0 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.lc-form-note {
+  padding: 8px 10px;
+  border: 1px solid #d8c39b;
+  border-radius: 8px;
+  background: #fdf8ef;
+  color: #8a6a35;
 }
 
 /* ===== 上传区横向布局 ===== */

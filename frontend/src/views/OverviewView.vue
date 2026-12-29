@@ -338,7 +338,7 @@
               </span>
               <router-link
                 class="btn btn-ghost btn-small todo-action"
-                :to="item.asset_id ? `/assets/${item.asset_id}` : '/todos'"
+                :to="item.asset_id ? `/assets/${item.asset_id}` : '/deadlines'"
               >
                 去处理
               </router-link>
@@ -347,11 +347,6 @@
               暂无待办事项
             </div>
           </div>
-
-          <router-link class="btn btn-ghost btn-small foot-btn" to="/todos">
-            查看全部待办
-            <AppIcon name="arrow-right" :size="14" />
-          </router-link>
         </div>
 
         <div class="card">

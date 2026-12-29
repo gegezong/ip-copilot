@@ -146,4 +146,14 @@ export interface SystemSettings {
   lifecycle_chart?: LifecycleChartConfig;
   asset_columns?: AssetColumnsConfig;
   lifecycle_date_rules?: Record<string, string[]>;
+  lifecycle_event_types?: {
+    key: string;
+    label: string;
+    group: string;
+    date_label: string;
+    to_status: string;
+    tone: string;
+    hint: string;
+    recommended: boolean;
+  }[];
 }

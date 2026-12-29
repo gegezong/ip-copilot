@@ -13,6 +13,9 @@ import type {
   ConversationMessage,
   ConversationSummary,
   DeadlineCreateInput,
+  LifecycleAction,
+  LifecycleEvent,
+  LifecycleSummary,
   Overview,
   ProgressEvent,
   ProgressEventInput,
@@ -382,6 +385,25 @@ export const api = {
     request<AssetBrief>(`/assets/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listTransitions: (id: number) =>
     request<{ items: AssetTransition[] }>(`/assets/${id}/transitions`),
+  lifecycleEvents: (id: number) =>
+    request<{
+      items: LifecycleEvent[];
+      actions: LifecycleAction[];
+      summary: LifecycleSummary;
+    }>(`/assets/${id}/lifecycle-events`),
+  createLifecycleEvent: (
+    id: number,
+    payload: {
+      event_type: string;
+      occurred_on?: string;
+      note?: string;
+      due_on?: string;
+    },
+  ) =>
+    request<LifecycleEvent>(`/assets/${id}/lifecycle-events`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   applyTransition: (id: number, payload: TransitionInput) =>
     request<AssetDetail>(`/assets/${id}/transitions`, {
       method: "POST",

@@ -65,6 +65,17 @@ class AssetUpdate(BaseModel):
     fee_amount: float | None = None
 
 
+class LifecycleEventCreate(BaseModel):
+    """登记一条生命周期事件（append-only）；operator 由 API 从登录态注入。"""
+
+    event_type: str = Field(min_length=1, max_length=32)
+    occurred_on: date | None = None
+    note: str = Field(default="", max_length=256)
+    # 复审请求等事件可同时登记一个跟进期限
+    due_on: date | None = None
+    operator: str = Field(default="", max_length=64)
+
+
 class TaskCreate(BaseModel):
     asset_id: int | None = None
     title: str = Field(min_length=1, max_length=128)

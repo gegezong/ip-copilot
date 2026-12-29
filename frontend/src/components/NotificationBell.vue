@@ -128,10 +128,6 @@
           <button type="button" class="foot-link" @click="go('/deadlines', { view: 'list', scope: 'all' })">
             期限管理
           </button>
-          <span class="foot-sep">·</span>
-          <button type="button" class="foot-link" @click="go('/todos', { view: 'all' })">
-            待办复核
-          </button>
         </span>
         <span class="foot-note">逾期与 7 天内到期</span>
       </div>

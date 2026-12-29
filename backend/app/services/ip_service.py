@@ -826,6 +826,12 @@ def get_asset(session: Session, asset_id: int) -> dict | None:
         detail["flow_condition"] = lifecycle_condition(asset)
     detail["workflow"] = workflow_context(session, asset)
     detail["transitions"] = list_transitions(session, asset.id)
+    # 生命周期事件账本：时间线 + 当前状态下可执行的下一步动作
+    from app.services import lifecycle_service
+
+    detail["lifecycle_events"] = lifecycle_service.list_events(session, asset.id)
+    detail["lifecycle_actions"] = lifecycle_service.next_actions(session, asset)
+    detail["lifecycle_summary"] = lifecycle_service.summary(session, asset)
     return detail
 
 
@@ -1107,7 +1113,7 @@ def _apply_lifecycle_effect(session: Session, asset: IpAsset, operator: str = ""
     return closed
 
 
-def create_asset(session: Session, payload: AssetCreate) -> dict:
+def create_asset(session: Session, payload: AssetCreate, operator: str = "") -> dict:
     year = date.today().year
     prefix = f"PAT-{year}-"
     used = (
@@ -1185,11 +1191,26 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
 
         fee_service.create_fee_from_deadline(session, fee_deadline, asset)
     _apply_lifecycle_effect(session, asset)
+    # 新建时直接带入的事件日期也进入账本，保证时间线起点完整
+    from app.services import lifecycle_service
+
+    for date_field, value in (
+        ("filed_on", payload.filed_on),
+        ("granted_on", payload.granted_on),
+        ("rejected_on", payload.rejected_on),
+        ("terminated_on", payload.terminated_on),
+    ):
+        lifecycle_service.record_snapshot_change(
+            session, asset,
+            date_field=date_field, old_value=None, new_value=value,
+            source="form", operator=operator,
+        )
     session.add(
         Activity(
             asset_id=asset.id,
             title="创建案件",
             detail=f"{payload.name} 已登记",
+            operator=operator[:64],
         )
     )
     # 待办中心：新建案件触发规则引擎（含进入复核阶段的派发）
@@ -1215,10 +1236,14 @@ def create_asset(session: Session, payload: AssetCreate) -> dict:
     return _asset_brief(asset)
 
 
-def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict | None:
+def update_asset(
+    session: Session, asset_id: int, payload: AssetUpdate, operator: str = ""
+) -> dict | None:
     asset = session.get(IpAsset, asset_id)
     if not asset:
         return None
+    from app.services import lifecycle_service
+
     # 记录变更前的值，供待办规则引擎判断负责人/期限同步
     old_owner = asset.owner
     old_due_on = asset.due_on
@@ -1280,8 +1305,16 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
         if new_val is not None and old_val != new_val:
             changes.append(f"{label}：{old_val or '空'} → {new_val}")
             setattr(asset, date_field, new_val)
+            if date_field in ("filed_on", "granted_on"):
+                lifecycle_service.record_snapshot_change(
+                    session, asset,
+                    date_field=date_field, old_value=old_val, new_value=new_val,
+                    source="form", operator=operator,
+                )
 
-    # 事件日期允许显式传 null 清空（如驳回后复审恢复、误填终止日期后撤销）
+    # 事件日期允许显式传 null 清空（如驳回后复审恢复、误填终止日期后撤销）。
+    # 任何改动都要在事件账本补记：首次填写记正式事件，修订追加「日期更正」，
+    # 原事件行与原始日期永久保留，不会被后续操作覆盖。
     for date_field, label in (
         ("rejected_on", "驳回通知日期"),
         ("terminated_on", "终止 / 失效日期"),
@@ -1292,6 +1325,15 @@ def update_asset(session: Session, asset_id: int, payload: AssetUpdate) -> dict 
             if old_val != new_val:
                 changes.append(f"{label}：{old_val or '空'} → {new_val or '空'}")
                 setattr(asset, date_field, new_val)
+                lifecycle_service.record_snapshot_change(
+                    session,
+                    asset,
+                    date_field=date_field,
+                    old_value=old_val,
+                    new_value=new_val,
+                    source="form",
+                    operator=operator,
+                )
 
     _validate_lifecycle_dates(
         filed_on=asset.filed_on,
@@ -1389,6 +1431,7 @@ ACTION_LABELS = {
     "set_type": "指定类型",
     "close": "归档结案",
     "reopen": "重新激活",
+    "lifecycle": "生命周期事件",
 }
 
 
@@ -1901,6 +1944,7 @@ def delete_asset(session: Session, asset_id: int) -> bool:
     # 先批量清理所有关联表（先用 bulk delete 刷 SQL 层，避免 ORM 延迟加载问题）
     from app.models.ip import (
         Activity,
+        AssetLifecycleEvent,
         AssetTransition,
         Deadline,
         FeeRecord,
@@ -1916,6 +1960,10 @@ def delete_asset(session: Session, asset_id: int) -> bool:
     session.query(AssetTransition).filter(AssetTransition.asset_id == asset_id).delete(
         synchronize_session=False
     )
+    # 案件删除是唯一会移除账本行的场景（主数据已不存在），日常操作永不删事件
+    session.query(AssetLifecycleEvent).filter(
+        AssetLifecycleEvent.asset_id == asset_id
+    ).delete(synchronize_session=False)
     session.query(CommunicationLog).filter(
         CommunicationLog.asset_id == asset_id
     ).delete(synchronize_session=False)
@@ -1965,7 +2013,7 @@ def delete_asset(session: Session, asset_id: int) -> bool:
 ACTIVITY_CATEGORIES = ("案件", "流程", "待办", "期限", "系统")
 # 动态归类规则：按标题前缀匹配（顺序无关，前缀互不重叠），同时用于 Python 归类与 SQL 过滤。
 ACTIVITY_CATEGORY_PREFIXES: dict[str, tuple[str, ...]] = {
-    "流程": ("状态流转", "按流程校准", "记录驳回", "登记失效"),
+    "流程": ("状态流转", "按流程校准", "记录驳回", "登记失效", "生命周期事件"),
     "待办": ("生成待办", "派发复核", "关闭待办", "复核", "完成任务", "更新待办"),
     "期限": (
         "新增期限",

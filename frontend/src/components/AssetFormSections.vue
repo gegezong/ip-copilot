@@ -97,10 +97,7 @@
 
       <div v-if="visible('inventors')" class="field-row">
         <div class="field field-inventors">
-          <label>
-            发明人
-            <span class="field-sublabel">（全部的人）</span>
-          </label>
+          <label>发明人</label>
           <InventorInput
             v-model="form.inventors"
             single-line
@@ -226,9 +223,9 @@
           <label>字段说明</label>
           <p class="field-hint fee-hint">
             {{
-              eventDateField === "rejected_on"
-                ? "驳回不属于终态，答复 / 复审类期限仍会正常提醒；可在流程中发起复审恢复。"
-                : "法律状态决定该字段的含义；填写后不会自动改变法律状态，避免覆盖公示口径。"
+                  eventDateField === "rejected_on"
+                    ? "驳回不属于终态，答复 / 复审类期限仍会正常提醒。保存后到案件详情「生命周期事件」发起复审、恢复或结案，该日期永久留痕。"
+                    : "法律状态决定该字段的含义；填写后不会自动改变法律状态。可在「生命周期事件」时间线查看完整结案记录。"
             }}
           </p>
         </div>
@@ -525,11 +522,6 @@ const eventDateValue = computed({
   pointer-events: none;
 }
 
-.field-sublabel {
-  color: var(--muted-strong);
-  font-weight: 400;
-}
-
 .field-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -540,7 +532,7 @@ const eventDateValue = computed({
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* 发明人（全部的人）占两列，但高度与单行输入框保持一致 */
+/* 发明人占两列，但高度与单行输入框保持一致 */
 .field-inventors {
   grid-column: 1 / -1;
 }

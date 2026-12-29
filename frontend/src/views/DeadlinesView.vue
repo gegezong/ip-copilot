@@ -400,121 +400,14 @@
     </section>
 
     <!-- 添加 / 编辑期限对话框 -->
-    <el-dialog
+    <DeadlineFormDialog
       v-model="dialogVisible"
-      :title="dialogTitle"
-      width="520px"
-      :close-on-click-modal="false"
-      append-to-body
-    >
-      <div class="form-grid">
-        <div class="form-field span-2">
-          <div class="form-category-hint" :class="form.category">
-            <AppIcon :name="form.category === 'fee' ? 'wallet' : 'route'" :size="14" />
-            <span>
-              {{
-                form.category === "fee"
-                  ? "缴费期限：登记年费 / 官费缴纳节点与预计金额"
-                  : "案件流程：登记流程节点、审查答复与内部办理节点"
-              }}
-            </span>
-          </div>
-        </div>
-        <div class="form-field span-2">
-          <label>关联案件 <span class="req">*</span></label>
-          <div v-if="editingId" class="asset-readonly">{{ editingAssetLabel }}</div>
-          <el-select
-            v-else
-            v-model="form.asset_id"
-            filterable
-            remote
-            clearable
-            placeholder="输入案件名称 / 编号搜索"
-            :remote-method="searchAssets"
-            :loading="assetSearching"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="item in assetOptions"
-              :key="item.id"
-              :label="`${item.name}（${item.case_no}）`"
-              :value="item.id"
-            />
-          </el-select>
-        </div>
-        <div class="form-field span-2">
-          <label>{{ form.category === "fee" ? "费用事项" : "流程事项" }} <span class="req">*</span></label>
-          <el-input
-            v-model="form.title"
-            :placeholder="form.category === 'fee' ? '例如：第 3 年年费缴纳' : '例如：第一次审查意见答复'"
-            maxlength="128"
-          />
-        </div>
-        <div class="form-field">
-          <label>{{ form.category === "fee" ? "费用类别" : "流程节点类型" }}</label>
-          <el-select v-model="form.kind" style="width: 100%">
-            <el-option v-for="item in formKinds" :key="item" :label="item" :value="item" />
-          </el-select>
-        </div>
-        <div class="form-field">
-          <label>截止日期 <span class="req">*</span></label>
-          <el-date-picker
-            v-model="form.due_on"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="YYYY-MM-DD"
-            style="width: 100%"
-          />
-        </div>
-        <div v-if="form.category === 'fee'" class="form-field">
-          <label>预计金额（元） <span class="req">*</span></label>
-          <div class="amount-field">
-            <span class="amount-prefix">¥</span>
-            <el-input-number
-              v-model="form.amount"
-              :min="0"
-              :step="100"
-              :precision="2"
-              :controls="false"
-              class="amount-number"
-            />
-          </div>
-        </div>
-        <div class="form-field">
-          <label>状态</label>
-          <el-select v-model="form.status" style="width: 100%">
-            <el-option label="待处理" value="待处理" />
-            <el-option label="已完成" value="已完成" />
-          </el-select>
-        </div>
-        <div class="form-field span-2">
-          <label>备注</label>
-          <el-input
-            v-model="form.note"
-            type="textarea"
-            :rows="2"
-            maxlength="256"
-            placeholder="来源、核实情况或其他说明（可选）"
-          />
-        </div>
-        <div class="form-field span-2">
-          <div class="form-effect-hint" :class="form.category">
-            <AppIcon name="info" :size="14" />
-            <span>{{ formEffectHint }}</span>
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <span class="dialog-footer">
-          <button class="btn btn-ghost" type="button" @click="dialogVisible = false">
-            取消
-          </button>
-          <button class="btn btn-primary" type="button" :disabled="creating" @click="submitCreate">
-            {{ creating ? "保存中…" : editingId ? "保存修改" : "保存期限" }}
-          </button>
-        </span>
-      </template>
-    </el-dialog>
+      :preset-asset="presetAsset"
+      :initial-category="category"
+      :initial-due-on="createDueOn"
+      :edit-item="editItem"
+      @saved="onDeadlineSaved"
+    />
 
     <!-- 期限办理对话框 -->
     <DeadlineHandleDialog
@@ -528,15 +421,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "@/components/AppIcon.vue";
 import TablePager from "@/components/TablePager.vue";
 import DeadlineHandleDialog from "@/components/DeadlineHandleDialog.vue";
+import DeadlineFormDialog from "@/components/DeadlineFormDialog.vue";
 import { api } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
-import type { AssetBrief, DeadlineItem } from "@/types/ip";
+import type { DeadlineItem } from "@/types/ip";
 import { dayNumber, formatMoney, weekday } from "@/utils/format";
 import { requestNoticeRefresh } from "@/utils/notifications";
 
@@ -635,41 +529,25 @@ function changeCategory(next: DeadlineCategory) {
 
 // ---- 添加 / 编辑期限 ----
 const dialogVisible = ref(false);
-const creating = ref(false);
-const editingId = ref<number | null>(null);
-const editingAssetLabel = ref("");
-const dialogTitle = computed(() =>
-  editingId.value
-    ? "编辑期限"
-    : category.value === "fee"
-      ? "添加缴费期限"
-      : "添加流程期限",
-);
-const assetSearching = ref(false);
-const assetOptions = ref<AssetBrief[]>([]);
-const formKinds = computed(() =>
-  form.category === "fee" ? FEE_KINDS : WORKFLOW_KINDS,
-);
-const formEffectHint = computed(() => {
-  if (form.category === "fee") {
-    return form.status === "已完成"
-      ? "保存为已完成：不会生成提醒待办，费用管理会记录为已缴费。"
-      : "保存后会同步生成一条「缴费提醒」待办，并在「费用管理」登记对应待缴费用；办结期限时两处同步完成。";
-  }
-  return form.status === "已完成"
-    ? "保存为已完成：不会生成提醒待办。"
-    : "保存后会同步生成一条「流程提醒」待办；勾选完成提醒会同步办结该期限。";
-});
-const form = reactive({
-  asset_id: null as number | null,
-  title: "",
-  kind: "内部节点",
-  category: "workflow" as DeadlineCategory,
-  due_on: "",
-  status: "待处理",
-  amount: 0,
-  note: "",
-});
+const editItem = ref<DeadlineItem | null>(null);
+const presetAsset = ref<{ id: number; label: string } | null>(null);
+const createDueOn = ref("");
+
+function openCreateDialog() {
+  editItem.value = null;
+  presetAsset.value = null;
+  createDueOn.value = view.value === "calendar" ? selectedDay.value : "";
+  dialogVisible.value = true;
+}
+
+function openEditDialog(item: DeadlineItem) {
+  editItem.value = item;
+  dialogVisible.value = true;
+}
+
+function onDeadlineSaved(item: DeadlineItem) {
+  void focusDeadline(item);
+}
 
 // ---- 逾期处理 ----
 const overdueOpen = ref(false);
@@ -853,117 +731,6 @@ function openAsset(item: DeadlineItem) {
   void router.push(`/assets/${item.asset_id}`);
 }
 
-function resetForm() {
-  editingId.value = null;
-  editingAssetLabel.value = "";
-  form.asset_id = null;
-  form.title = "";
-  form.category = category.value;
-  form.kind = category.value === "fee" ? "年费缴纳" : "内部节点";
-  form.due_on = "";
-  form.status = "待处理";
-  form.amount = 0;
-  form.note = "";
-}
-
-function openCreateDialog() {
-  resetForm();
-  form.due_on = view.value === "calendar" ? selectedDay.value : "";
-  if (!assetOptions.value.length) {
-    void searchAssets("");
-  }
-  dialogVisible.value = true;
-}
-
-function openEditDialog(item: DeadlineItem) {
-  editingId.value = item.id;
-  editingAssetLabel.value = `${item.asset_name}${
-    item.case_no ? `（${item.case_no}）` : ""
-  }`;
-  form.asset_id = item.asset_id;
-  form.title = item.title;
-  form.category = item.category ?? categoryFromKind(item.kind);
-  form.kind = item.kind;
-  form.due_on = item.due_on.slice(0, 10);
-  form.status = item.status;
-  form.amount = item.amount ?? 0;
-  form.note = item.note ?? "";
-  // 编辑历史数据时若类别与当前标签不一致，自动校正可选类型
-  if (!formKinds.value.includes(form.kind)) {
-    form.kind = form.category === "fee" ? "年费缴纳" : "内部节点";
-  }
-  dialogVisible.value = true;
-}
-
-async function searchAssets(keyword: string) {
-  assetSearching.value = true;
-  try {
-    const page = await api.assets({ search: keyword.trim(), page: 1, page_size: 20 });
-    assetOptions.value = page.items;
-  } catch {
-    assetOptions.value = [];
-  } finally {
-    assetSearching.value = false;
-  }
-}
-
-async function submitCreate() {
-  if (!editingId.value && !form.asset_id) {
-    ElMessage.warning("请选择关联案件");
-    return;
-  }
-  if (!form.title.trim()) {
-    ElMessage.warning("请填写期限标题");
-    return;
-  }
-  if (!form.due_on) {
-    ElMessage.warning("请选择截止日期");
-    return;
-  }
-  if (!formKinds.value.includes(form.kind)) {
-    ElMessage.warning(`请选择${form.category === "fee" ? "费用类别" : "流程节点类型"}`);
-    return;
-  }
-  if (form.category === "fee" && !(form.amount > 0)) {
-    ElMessage.warning("请填写预计金额");
-    return;
-  }
-  creating.value = true;
-  try {
-    let saved: DeadlineItem;
-    if (editingId.value) {
-      saved = await api.updateDeadline(editingId.value, {
-        title: form.title.trim(),
-        kind: form.kind,
-        category: form.category,
-        due_on: form.due_on,
-        status: form.status,
-        amount: form.category === "fee" ? form.amount : 0,
-        note: form.note.trim(),
-      });
-      ElMessage.success(`期限已更新：${saved.title}（${saved.due_label}）`);
-    } else {
-      saved = await api.createDeadline({
-        asset_id: form.asset_id as number,
-        title: form.title.trim(),
-        kind: form.kind,
-        category: form.category,
-        due_on: form.due_on,
-        status: form.status,
-        amount: form.category === "fee" ? form.amount : 0,
-        note: form.note.trim(),
-      });
-      ElMessage.success(`期限已添加：${saved.title}（${saved.due_label}）`);
-    }
-    dialogVisible.value = false;
-    await focusDeadline(saved);
-  } catch (exc) {
-    ElMessage.error(exc instanceof Error ? exc.message : editingId.value ? "保存失败" : "添加失败");
-  } finally {
-    creating.value = false;
-  }
-}
-
 /** 新建/编辑后：切到对应分类与范围、定位到该期限所在日期/分页并短暂高亮 */
 async function focusDeadline(item: DeadlineItem) {
   let reload = false;
@@ -1117,9 +884,10 @@ async function prefillFromQuery() {
   if (!Number.isInteger(assetId) || assetId <= 0) return;
   try {
     const asset = await api.asset(assetId);
-    assetOptions.value = [asset as unknown as AssetBrief];
-    resetForm();
-    form.asset_id = assetId;
+    presetAsset.value = {
+      id: assetId,
+      label: `${asset.name}${asset.case_no ? `（${asset.case_no}）` : ""}`,
+    };
     dialogVisible.value = true;
   } catch {
     // 案件不存在或无权限时忽略，正常进入页面
@@ -1327,25 +1095,6 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.78);
   color: inherit;
   font-weight: 600;
-}
-
-.form-category-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  font-size: var(--fs-xs);
-}
-
-.form-category-hint.workflow {
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
-.form-category-hint.fee {
-  background: #fff0dc;
-  color: #c45d08;
 }
 
 .page-fit > .grid-2,
@@ -2140,113 +1889,6 @@ onBeforeUnmount(() => {
 
 .empty-add {
   height: 30px;
-}
-
-/* 添加期限表单 */
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 16px;
-}
-
-.form-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.form-field.span-2 {
-  grid-column: span 2;
-}
-
-.form-field label {
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
-
-.form-field .req {
-  color: var(--red-ink);
-}
-
-.asset-readonly {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 6px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-soft);
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-}
-
-.form-effect-hint {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--surface-soft);
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  line-height: 1.55;
-}
-
-.form-effect-hint :deep(svg) {
-  flex: none;
-  margin-top: 2px;
-}
-
-.form-effect-hint.fee {
-  background: #fff7ec;
-  color: #9a5b1c;
-}
-
-.amount-field {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-}
-
-.amount-prefix {
-  position: absolute;
-  left: 11px;
-  z-index: 1;
-  color: var(--muted-strong);
-  font-size: var(--fs-xs);
-  pointer-events: none;
-}
-
-.amount-field :deep(.amount-number) {
-  width: 100%;
-}
-
-.amount-field :deep(.amount-number .el-input__wrapper) {
-  padding-left: 24px;
-  padding-right: 10px;
-}
-
-.amount-field :deep(.amount-number .el-input__inner) {
-  text-align: left;
-  font-variant-numeric: tabular-nums;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-@media (max-width: 640px) {
-  .form-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .form-field.span-2 {
-    grid-column: span 1;
-  }
 }
 </style>
 

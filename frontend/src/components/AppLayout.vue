@@ -346,7 +346,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AppIcon from "./AppIcon.vue";
 import NotificationBell from "./NotificationBell.vue";
-import { api, authApi, todoApi, type AuthSessionItem } from "@/api/client";
+import { api, authApi, type AuthSessionItem } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
 import { breadcrumbTrail, type Crumb } from "@/utils/breadcrumb";
 import { formatDateTime } from "@/utils/format";
@@ -356,7 +356,6 @@ const router = useRouter();
 const session = useSessionStore();
 const keyword = ref("");
 const weekDue = ref(0);
-const todoBadge = ref(0);
 const userMenuOpen = ref(false);
 const dingtalkEnabled = ref(false);
 
@@ -605,7 +604,6 @@ const navItems = computed(() =>
     },
     { path: "/fees", label: "费用管理", icon: "wallet", page: "fees" },
     { path: "/assistant", label: "AI 小助手", icon: "sparkle", page: "assistant" },
-    { path: "/todos", label: "待办复核", icon: "review", page: "todos", badge: todoBadge.value },
     { path: "/team", label: "人员管理", icon: "team", page: "team" },
     { path: "/settings", label: "系统设置", icon: "settings", page: "settings" },
   ].filter((item) => session.canPage(item.page)),
@@ -662,12 +660,6 @@ onMounted(async () => {
       data.metrics.find((item) => item.key === "week_due")?.value ?? 0;
   } catch {
     weekDue.value = 0;
-  }
-  try {
-    const summary = await todoApi.summary();
-    todoBadge.value = (summary as Record<string, number>).priority ?? 0;
-  } catch {
-    todoBadge.value = 0;
   }
 });
 </script>

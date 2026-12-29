@@ -107,6 +107,140 @@ def lifecycle_date_field(legal_status: str) -> str:
     return ""
 
 
+# ---------------------------------------------------------------------------
+# 生命周期事件账本：只追加、不覆盖、不删除
+#
+# 设计口径：
+# - 每个有法律意义的时间点都是一条独立事件（occurred_on 为业务发生日），
+#   主表 rejected_on / terminated_on 仅是"当前生效快照"，由事件同步而来；
+# - 复审恢复、再次驳回、终止结案都以新事件追加，历史驳回日期永不消失；
+# - applies 用法律状态分组约束"下一步能做什么"，前端据此渲染操作入口；
+# - filed / granted / correction 为账本基线或维护事件，不出现在手动动作里。
+# ---------------------------------------------------------------------------
+IN_REVIEW_STATUSES = ("申请中", "已受理", "公开", "实质审查")
+ACTIVE_STATUSES = (*IN_REVIEW_STATUSES, "授权")
+AFTER_REJECTION_STATUSES = (*IN_REVIEW_STATUSES, "驳回")
+GRANTED_STATUSES = ("授权",)
+
+
+def _event(
+    key: str,
+    label: str,
+    *,
+    group: str,
+    applies: tuple[str, ...] = (),
+    date_field: str = "",
+    date_label: str = "",
+    to_status: str = "",
+    to_stage: str = "",
+    tone: str = "info",
+    hint: str = "",
+    requires_date: bool = True,
+    requires_note: bool = False,
+    recommended: bool = False,
+    allow_due: bool = False,
+    follow_up_title: str = "",
+) -> dict:
+    return {
+        "key": key,
+        "label": label,
+        "group": group,
+        "applies": list(applies),
+        "date_field": date_field,
+        "date_label": date_label or label + "日期",
+        "to_status": to_status,
+        "to_stage": to_stage,
+        "tone": tone,
+        "hint": hint,
+        "requires_date": requires_date,
+        "requires_note": requires_note,
+        "recommended": recommended,
+        "allow_due": allow_due,
+        "follow_up_title": follow_up_title,
+    }
+
+
+LIFECYCLE_EVENT_TYPES: list[dict] = [
+    _event(
+        "filed", "申请提交", group="基线", date_label="申请日", tone="success",
+        hint="案件递交官方，作为生命周期时间线的起点",
+    ),
+    _event(
+        "granted", "授权登记", group="基线", date_label="授权日", tone="success",
+        hint="授予专利权，进入年费维持阶段",
+    ),
+    _event(
+        "rejection", "驳回通知", group="驳回处置", applies=IN_REVIEW_STATUSES,
+        date_field="rejected_on", date_label="驳回通知日期", to_status=REJECTED_LEGAL_STATUS,
+        tone="danger", recommended=True,
+        hint="收到驳回通知书后登记；登记后可继续发起复审、恢复审查或放弃结案，日期永久留痕",
+    ),
+    _event(
+        "review_request", "请求复审", group="驳回处置", applies=(REJECTED_LEGAL_STATUS,),
+        date_label="复审请求日期", tone="warn", recommended=True, allow_due=True,
+        follow_up_title="复审答复 / 复审请求期限",
+        hint="在法定期限内提出复审请求，可同时登记复审答复截止日形成待办提醒",
+    ),
+    _event(
+        "review_restored", "复审恢复", group="驳回处置", applies=(REJECTED_LEGAL_STATUS,),
+        date_label="复审决定 / 恢复日期", to_status="实质审查", to_stage="待答复",
+        tone="success", recommended=True,
+        hint="复审决定撤销驳回、恢复审查；驳回通知日期作为历史节点保留，不会被覆盖",
+    ),
+    _event(
+        "review_upheld", "维持驳回", group="驳回处置", applies=(REJECTED_LEGAL_STATUS,),
+        date_label="复审决定日期", to_status=REJECTED_LEGAL_STATUS, tone="danger",
+        hint="复审决定维持驳回，案件仍可按终态处置结案",
+    ),
+    _event(
+        "withdraw", "主动撤回", group="终止结案", applies=AFTER_REJECTION_STATUSES,
+        date_field="terminated_on", date_label="撤回 / 终止日期", to_status="主动撤回",
+        to_stage="已失效", tone="gray",
+        hint="申请人主动撤回申请，登记后自动关闭年费提醒与逾期待办",
+    ),
+    _event(
+        "abandon", "主动放弃", group="终止结案", applies=(*ACTIVE_STATUSES, REJECTED_LEGAL_STATUS),
+        date_field="terminated_on", date_label="放弃 / 失效日期", to_status="放弃",
+        to_stage="已失效", tone="gray",
+        hint="声明放弃申请或专利权，登记后停止年费计划",
+    ),
+    _event(
+        "terminate_unpaid", "未缴年费终止", group="终止结案", applies=GRANTED_STATUSES,
+        date_field="terminated_on", date_label="终止 / 失效日期", to_status="未缴年费终止",
+        to_stage="已失效", tone="gray",
+        hint="年费逾期导致专利权终止，费用台账标记为「已终止」",
+    ),
+    _event(
+        "expire", "保护期届满", group="终止结案", applies=GRANTED_STATUSES,
+        date_field="terminated_on", date_label="届满 / 失效日期", to_status="期限届满终止",
+        to_stage="已失效", tone="gray",
+        hint="保护期限届满自然终止，不再生成下一年度年费计划",
+    ),
+    _event(
+        "invalidate", "无效宣告", group="终止结案", applies=GRANTED_STATUSES,
+        date_field="terminated_on", date_label="无效宣告日期", to_status="无效",
+        to_stage="已失效", tone="gray",
+        hint="无效宣告请求成立，专利权视为自始无效",
+    ),
+    _event(
+        "correction", "日期更正", group="账本维护", requires_note=True,
+        date_label="更正后的日期", tone="info",
+        hint="表单修订事件日期时自动追加，原记录与原始日期永久保留",
+    ),
+]
+
+LIFECYCLE_EVENT_TYPE_MAP = {item["key"]: item for item in LIFECYCLE_EVENT_TYPES}
+# 终态法律状态 -> 记账时使用的事件类型
+TERMINATION_EVENT_BY_STATUS = {
+    "视为撤回": "withdraw",
+    "主动撤回": "withdraw",
+    "放弃": "abandon",
+    "未缴年费终止": "terminate_unpaid",
+    "期限届满终止": "expire",
+    "无效": "invalidate",
+}
+
+
 ANNUAL_FEE_KEY = "annual_fee_rule"
 DEFAULT_ANNUAL_FEE = {
     "enabled": True,
@@ -1309,6 +1443,7 @@ def get_settings(session: Session) -> dict:
         "lifecycle_chart": get_lifecycle_chart(session),
         "asset_columns": get_asset_columns(session),
         "lifecycle_date_rules": LIFECYCLE_DATE_RULES,
+        "lifecycle_event_types": LIFECYCLE_EVENT_TYPES,
     }
 
 

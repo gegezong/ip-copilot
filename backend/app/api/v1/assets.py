@@ -16,13 +16,14 @@ from app.core.config import settings
 from app.db.session import SessionLocal, get_db
 from app.models.ip import Activity, CommunicationLog, IpAsset, IpDocument, ProgressEvent
 from app.schemas.ip import AssetExportRequest
-from app.services import export_service, ip_service, permission_service
+from app.services import export_service, ip_service, lifecycle_service, permission_service
 from app.schemas.ip import (
     AssetCreate,
     AssetSelectionExportRequest,
     AssetUpdate,
     BatchTransitionCreate,
     ImportCommitPayload,
+    LifecycleEventCreate,
     OverdueHandle,
     ProgressEventCreate,
     ProgressEventUpdate,
@@ -30,6 +31,7 @@ from app.schemas.ip import (
 )
 from app.services import import_service, ip_service
 from app.services.ip_service import OverdueError, TransitionError
+from app.services.lifecycle_service import LifecycleEventError
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -172,9 +174,9 @@ def list_asset_ids(
 
 
 @router.post("", status_code=201)
-def create_asset(payload: AssetCreate, db: Session = Depends(get_db)) -> dict:
+def create_asset(payload: AssetCreate, request: Request, db: Session = Depends(get_db)) -> dict:
     try:
-        return ip_service.create_asset(db, payload)
+        return ip_service.create_asset(db, payload, operator=_event_operator(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -263,6 +265,36 @@ def list_transitions(asset_id: int, db: Session = Depends(get_db)) -> dict:
     if db.get(IpAsset, asset_id) is None:
         raise HTTPException(status_code=404, detail="案件不存在")
     return {"items": ip_service.list_transitions(db, asset_id)}
+
+
+@router.get("/{asset_id}/lifecycle-events")
+def list_lifecycle_events(asset_id: int, db: Session = Depends(get_db)) -> dict:
+    """事件账本（append-only）+ 当前状态下可执行的下一步处置动作。"""
+    asset = db.get(IpAsset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="案件不存在")
+    return {
+        "items": lifecycle_service.list_events(db, asset_id),
+        "actions": lifecycle_service.next_actions(db, asset),
+        "summary": lifecycle_service.summary(db, asset),
+    }
+
+
+@router.post("/{asset_id}/lifecycle-events", status_code=201)
+def create_lifecycle_event(
+    asset_id: int,
+    payload: LifecycleEventCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    """登记一条生命周期事件；operator 取自登录态，不接受客户端伪造。"""
+    payload.operator = _event_operator(request)
+    try:
+        return lifecycle_service.record_event(
+            db, asset_id, payload, operator=payload.operator
+        )
+    except LifecycleEventError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.post("/{asset_id}/transitions", status_code=201)
@@ -370,9 +402,11 @@ def get_asset(asset_id: int, request: Request, db: Session = Depends(get_db)) ->
 
 
 @router.patch("/{asset_id}")
-def update_asset(asset_id: int, payload: AssetUpdate, db: Session = Depends(get_db)) -> dict:
+def update_asset(
+    asset_id: int, payload: AssetUpdate, request: Request, db: Session = Depends(get_db)
+) -> dict:
     try:
-        detail = ip_service.update_asset(db, asset_id, payload)
+        detail = ip_service.update_asset(db, asset_id, payload, operator=_event_operator(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not detail:
