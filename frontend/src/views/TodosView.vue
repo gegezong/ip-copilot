@@ -2,9 +2,9 @@
   <div class="page todo-page">
     <section class="page-head">
       <div>
-        <h1 class="page-title">待办中心</h1>
+        <h1 class="page-title">待办复核</h1>
         <p class="page-subtitle">
-          汇总人工任务、流程期限提醒和复核事项。先处理逾期与临近期限，再处理普通任务；期限事项请在这里直接办理或回到案件查看完整留痕。
+          待办由用户手动创建。期限提醒与期限同步：点「办理期限」可办结 / 延期 / 指派跟进，勾选完成提醒会同步办结对应期限；复核任务请在右侧完成「通过复核 / 退回修改」。
         </p>
       </div>
       <div class="head-stats">

@@ -54,54 +54,6 @@
         />
       </section>
 
-      <section class="card action-queue-card">
-        <div class="card-head action-queue-head">
-          <div>
-            <h2 class="card-title">今日工作队列</h2>
-            <p class="card-subtitle">
-              只显示需要人工推进的事项，按逾期、临近期限和优先级排序。
-            </p>
-          </div>
-          <div class="queue-head-actions">
-            <span class="tag tag-beige">{{ overview.action_queue?.length ?? 0 }} 项待处理</span>
-            <router-link class="link" to="/todos">打开待办中心 <AppIcon name="arrow-right" :size="13" /></router-link>
-          </div>
-        </div>
-        <ol v-if="overview.action_queue?.length" class="action-queue">
-          <li
-            v-for="(item, index) in overview.action_queue ?? []"
-            :key="`${item.source}-${item.id}`"
-            class="queue-row"
-            :class="`queue-${item.priority}`"
-          >
-            <span class="queue-index">{{ String(index + 1).padStart(2, "0") }}</span>
-            <span class="queue-priority" aria-hidden="true"></span>
-            <div class="queue-main">
-              <div class="queue-title-line">
-                <span class="queue-source">{{ item.source_label }}</span>
-                <strong>{{ item.title }}</strong>
-              </div>
-              <div class="queue-meta">
-                <span>{{ item.asset_name || "未关联案件" }}</span>
-                <span v-if="item.assignee">负责人 {{ item.assignee }}</span>
-                <span :class="{ urgent: item.priority === 'urgent' }">{{ queueDueText(item) }}</span>
-              </div>
-            </div>
-            <router-link
-              class="btn btn-soft btn-small queue-action"
-              :to="queuePath(item)"
-            >
-              {{ item.action_label }}
-              <AppIcon name="arrow-right" :size="13" />
-            </router-link>
-          </li>
-        </ol>
-        <div v-else class="queue-empty">
-          <AppIcon name="check" :size="17" />
-          <span>当前没有需要立即处理的事项，案件推进正常。</span>
-        </div>
-      </section>
-
       <section class="charts-row">
         <div class="card">
           <div class="card-head">
@@ -330,6 +282,113 @@
             :to="{ path: '/assets', query: { stage: '已失效' } }"
           >
             失效 {{ overview?.expired_count ?? 0 }} 件
+          </router-link>
+        </div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">优先待办</h2>
+              <p class="card-subtitle">按优先级与截止日期排序的待处理事项。</p>
+            </div>
+            <span class="tag tag-beige"
+              >{{ overview?.priority_tasks.length ?? 0 }} 项</span
+            >
+          </div>
+
+          <div class="todo-table">
+            <div class="todo-head">
+              <span>事项</span>
+              <span>责任人</span>
+              <span>截止日期</span>
+              <span>流程阶段</span>
+              <span></span>
+            </div>
+            <div
+              v-for="item in overview?.priority_tasks ?? []"
+              :key="item.id"
+              class="todo-row"
+            >
+              <span class="todo-title">
+                <i v-if="item.priority === '高'" class="priority-dot"></i>
+                {{ item.title }}
+              </span>
+              <span
+                class="todo-assignee"
+                :class="{ 'empty-dash': !item.assignee }"
+                >{{ item.assignee || "–" }}</span
+              >
+              <span
+                class="todo-due"
+                :class="{
+                  urgent: isUrgent(item.due_on),
+                  'empty-dash': !item.due_on,
+                }"
+              >
+                {{ formatDate(item.due_on) }}
+              </span>
+              <span
+                class="todo-status"
+                :class="{ 'empty-dash': !item.asset_stage }"
+              >
+                <StatusTag v-if="item.asset_stage" :status="item.asset_stage" />
+                <span v-else>–</span>
+              </span>
+              <router-link
+                class="btn btn-ghost btn-small todo-action"
+                :to="item.asset_id ? `/assets/${item.asset_id}` : '/deadlines'"
+              >
+                去处理
+              </router-link>
+            </div>
+            <div v-if="!overview?.priority_tasks.length" class="empty">
+              暂无待办事项
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">{{ upcomingMonth }}月即将到期</h2>
+              <p class="card-subtitle">提前掌握每一个关键节点。</p>
+            </div>
+            <span class="tag tag-beige">{{ upcomingShown.length }} 项</span>
+          </div>
+
+          <div class="deadline-list">
+            <router-link
+              v-for="item in upcomingShown"
+              :key="item.id"
+              class="deadline-row"
+              :to="`/assets/${item.asset_id}`"
+            >
+              <span
+                class="date-badge"
+                :class="{ urgent: (item.days_left ?? 99) <= 7 }"
+              >
+                <strong>{{ dayNumber(item.due_on) }}</strong>
+                <small>{{ weekday(item.due_on) }}</small>
+              </span>
+              <div class="deadline-main">
+                <div class="deadline-title">{{ item.title }}</div>
+                <div class="deadline-meta">{{ item.asset_name }}</div>
+              </div>
+              <div
+                class="deadline-label"
+                :class="{ urgent: (item.days_left ?? 99) <= 7 }"
+              >
+                {{ item.due_label }}
+              </div>
+            </router-link>
+            <div v-if="!upcomingShown.length" class="empty">暂无临近期限</div>
+          </div>
+
+          <router-link class="btn btn-ghost btn-small foot-btn" to="/deadlines">
+            查看期限日历
+            <AppIcon name="arrow-right" :size="14" />
           </router-link>
         </div>
       </section>
@@ -680,15 +739,19 @@ import { CanvasRenderer } from "echarts/renderers";
 import type { ECharts } from "echarts/core";
 import AppIcon from "@/components/AppIcon.vue";
 import StatCard from "@/components/StatCard.vue";
+import StatusTag from "@/components/StatusTag.vue";
 import { ElMessage } from "element-plus";
 import { api } from "@/api/client";
 import { useSessionStore } from "@/stores/session";
 import { useSettingsStore } from "@/stores/settings";
-import type { Overview, WorkQueueItem } from "@/types/ip";
+import type { Overview } from "@/types/ip";
 import type { LifecycleChartConfig, LifecycleGroup } from "@/types/system";
 import {
+  dayNumber,
   formatDate,
+  isUrgent,
   parseServerDateTime,
+  weekday,
 } from "@/utils/format";
 import { toneInk, toneSoft } from "@/utils/linkTone";
 
@@ -709,21 +772,12 @@ const overview = ref<Overview | null>(null);
 const loading = ref(true);
 const error = ref(false);
 const metricIcons = ["cases", "check", "overview", "calendar"];
-
-function queueDueText(item: WorkQueueItem): string {
-  if (item.days_left === null) return "未设置截止日期";
-  if (item.days_left < 0) return `逾期 ${Math.abs(item.days_left)} 天`;
-  if (item.days_left === 0) return "今天截止";
-  if (item.days_left === 1) return "明天截止";
-  return `${item.due_label} · ${formatDate(item.due_on)}`;
-}
-
-function queuePath(item: WorkQueueItem): string {
-  if (item.source === "todo") return "/todos";
-  if (item.asset_id) return `/assets/${item.asset_id}`;
-  return "/deadlines";
-}
 const pieRef = ref<HTMLDivElement | null>(null);
+
+const upcomingShown = computed(() =>
+  (overview.value?.upcoming_deadlines ?? []).slice(0, 4),
+);
+const upcomingMonth = computed(() => new Date().getMonth() + 1);
 
 const usefulLinkGroups = computed(() => settingsStore.usefulLinkGroups);
 const usefulLinkCount = computed(() =>
@@ -2957,70 +3011,5 @@ onBeforeUnmount(() => {
 .flow-hint-tip.el-popper .el-popper__arrow::before {
   border: 1px solid var(--line);
   background: var(--surface);
-}
-</style>
-
-<style scoped>
-.action-queue-card {
-  margin-top: 18px;
-  border-color: #d8e3d5;
-  background: linear-gradient(180deg, #fbfdf9 0%, #f5f8f2 100%);
-}
-
-.action-queue-head { align-items: flex-start; }
-
-.queue-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  white-space: nowrap;
-}
-
-.queue-head-actions .link { display: inline-flex; align-items: center; gap: 4px; }
-
-.action-queue {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.queue-row {
-  display: grid;
-  grid-template-columns: 28px 8px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  min-height: 64px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.75);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.queue-row:hover { border-color: #b9cbb5; box-shadow: 0 5px 18px rgba(48, 75, 55, 0.07); }
-
-.queue-index { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; text-align: center; }
-
-.queue-priority { width: 7px; height: 7px; border-radius: 50%; background: #8c9a88; }
-.queue-urgent .queue-priority { background: #c65343; box-shadow: 0 0 0 4px #f7e7e3; }
-.queue-high .queue-priority { background: #b9863a; box-shadow: 0 0 0 4px #f8f0df; }
-
-.queue-main { min-width: 0; }
-.queue-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.queue-title-line strong { overflow: hidden; color: var(--ink); font-size: var(--fs-sm); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.queue-source { flex: 0 0 auto; padding: 2px 7px; border-radius: 999px; background: #e9efe6; color: var(--primary); font-size: 11px; font-weight: 600; }
-.queue-meta { display: flex; gap: 12px; margin-top: 5px; overflow: hidden; color: var(--muted-strong); font-size: var(--fs-xs); white-space: nowrap; }
-.queue-meta span { overflow: hidden; text-overflow: ellipsis; }
-.queue-meta .urgent { color: #b94d3e; font-weight: 600; }
-.queue-action { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; }
-
-.queue-empty { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 92px; color: var(--primary); font-size: var(--fs-sm); }
-
-@media (max-width: 760px) {
-  .queue-head-actions { align-items: flex-end; flex-direction: column; gap: 8px; }
-  .queue-row { grid-template-columns: 24px 8px minmax(0, 1fr); }
-  .queue-action { grid-column: 3; justify-self: start; margin-top: 2px; }
 }
 </style>

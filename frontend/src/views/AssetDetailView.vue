@@ -39,68 +39,6 @@
         </button>
       </section>
 
-      <section class="case-command-center" aria-label="案件工作台">
-        <div class="case-command-main">
-          <span class="command-eyebrow">案件工作台</span>
-          <div class="command-status-line">
-            <StatusTag :status="asset.stage" />
-            <span class="command-status-arrow">·</span>
-            <span class="command-legal-status">{{ asset.legal_status || "法律状态待补充" }}</span>
-          </div>
-          <p class="command-next">
-            <span>下一步</span>
-            <strong>{{ nextActionSummary }}</strong>
-          </p>
-        </div>
-        <div class="case-command-facts">
-          <div class="command-fact">
-            <span>负责人</span>
-            <strong>{{ asset.owner || "待分配" }}</strong>
-          </div>
-          <div class="command-fact">
-            <span>最近期限</span>
-            <strong :class="{ urgent: pendingDeadline?.overdue || (pendingDeadline?.days_left ?? 99) <= 3 }">
-              {{ pendingDeadline ? formatDate(pendingDeadline.due_on) : "暂无未完成期限" }}
-            </strong>
-          </div>
-          <div class="command-fact">
-            <span>留痕</span>
-            <strong>{{ asset.activities.length + asset.lifecycle_events.length }} 条记录</strong>
-          </div>
-        </div>
-        <div class="case-command-actions">
-          <button
-            v-if="pendingDeadline && session.can('deadline_manage')"
-            class="btn btn-primary btn-small"
-            type="button"
-            @click="openDeadlineHandle"
-          >
-            <AppIcon name="calendar" :size="13" />
-            办理下一期限
-          </button>
-          <router-link class="btn btn-soft btn-small" :to="`/assets/${asset.id}/flow`">
-            <AppIcon name="route" :size="13" />
-            推进流程
-          </router-link>
-          <button
-            v-if="session.can('asset_edit')"
-            class="btn btn-ghost btn-small"
-            type="button"
-            @click="toggleEdit"
-          >
-            <AppIcon name="pencil" :size="13" />
-            编辑资料
-          </button>
-        </div>
-      </section>
-
-      <nav class="case-detail-nav" aria-label="案件详情分区">
-        <button type="button" class="case-detail-tab active" @click="scrollToSection('flow-card')">流程与状态</button>
-        <button type="button" class="case-detail-tab" @click="scrollToSection('lifecycle-card')">生命周期账本</button>
-        <button type="button" class="case-detail-tab" @click="scrollToSection('case-info-card')">案件资料</button>
-        <button type="button" class="case-detail-tab" @click="scrollToSection('materials-card')">材料与沟通</button>
-      </nav>
-
       <section v-if="asset.overdue" class="overdue-banner">
         <div class="overdue-text">
           <strong>该案件已逾期 {{ asset.overdue_days }} 天</strong>
@@ -878,7 +816,7 @@
 
       <section class="grid-2">
         <div class="stack">
-          <div id="case-info-card" class="card info-card">
+          <div class="card info-card">
             <div class="card-head">
               <h2 class="card-title">案件信息与归属</h2>
               <div class="card-actions">
@@ -1165,7 +1103,7 @@
             </template>
           </div>
 
-          <div id="materials-card" class="card">
+          <div class="card">
             <div class="form-group-head">
               <span class="form-group-index">05</span>
               <div>
@@ -1691,19 +1629,6 @@ const pendingDeadline = computed(() => {
     ) ?? null
   );
 });
-
-const nextActionSummary = computed(() => {
-  if (pendingDeadline.value) {
-    return `${pendingDeadline.value.title} · ${pendingDeadline.value.due_label}`;
-  }
-  return asset.value?.next_action?.title || "补充案件资料并确认下一阶段";
-});
-
-function scrollToSection(id: string) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "start" });
-}
 
 function openDeadlineHandle() {
   const item = pendingDeadline.value;
@@ -5349,61 +5274,5 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-</style>
-
-<style scoped>
-.case-command-center {
-  display: grid;
-  grid-template-columns: minmax(260px, 1.2fr) minmax(300px, 1fr) auto;
-  gap: 18px;
-  align-items: center;
-  margin: 16px 0 10px;
-  padding: 18px 20px;
-  border: 1px solid #d5e3d2;
-  border-radius: 16px;
-  background: linear-gradient(115deg, #f8fcf6 0%, #eef5eb 100%);
-  box-shadow: 0 8px 24px rgba(47, 84, 55, 0.06);
-}
-
-.command-eyebrow {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--muted-strong);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.command-status-line { display: flex; align-items: center; gap: 8px; }
-.command-status-arrow { color: var(--muted); }
-.command-legal-status { color: var(--ink-2); font-size: var(--fs-sm); font-weight: 600; }
-.command-next { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 0; color: var(--muted-strong); font-size: var(--fs-xs); }
-.command-next strong { overflow: hidden; color: var(--ink); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
-
-.case-command-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.command-fact { min-width: 0; padding-left: 12px; border-left: 1px solid #d7e3d4; }
-.command-fact span { display: block; color: var(--muted); font-size: 11px; }
-.command-fact strong { display: block; margin-top: 5px; overflow: hidden; color: var(--ink-2); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
-.command-fact strong.urgent { color: #b34d3f; }
-
-.case-command-actions { display: flex; flex-direction: column; gap: 7px; min-width: 120px; }
-.case-command-actions .btn { justify-content: center; }
-
-.case-detail-nav { position: sticky; top: 64px; z-index: 12; display: flex; gap: 4px; margin: 0 0 16px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: rgba(248, 249, 245, 0.94); backdrop-filter: blur(8px); }
-.case-detail-tab { padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-strong); cursor: pointer; font-size: var(--fs-xs); }
-.case-detail-tab:hover, .case-detail-tab.active { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: 0 2px 8px rgba(32, 53, 37, 0.07); }
-
-@media (max-width: 1040px) {
-  .case-command-center { grid-template-columns: 1fr 1fr; }
-  .case-command-actions { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; }
-}
-
-@media (max-width: 640px) {
-  .case-command-center { grid-template-columns: 1fr; padding: 15px; }
-  .case-command-actions { flex-wrap: wrap; }
-  .case-detail-nav { overflow-x: auto; }
-  .case-detail-tab { flex: 0 0 auto; }
 }
 </style>

@@ -389,24 +389,6 @@ export interface Overview {
   recent_activities: ActivityItem[];
   activity_total: number;
   total_assets: number;
-  action_queue: WorkQueueItem[];
-}
-
-/** 概览页统一工作队列。期限提醒和非期限待办在这里按紧急程度合并展示。 */
-export interface WorkQueueItem {
-  id: number;
-  asset_id: number | null;
-  asset_name: string;
-  case_no: string;
-  title: string;
-  source: "fee" | "deadline" | "todo";
-  source_label: string;
-  action_label: string;
-  assignee: string;
-  due_on: string | null;
-  days_left: number | null;
-  due_label: string;
-  priority: "urgent" | "high" | "normal";
 }
 
 export type ActivityCategory = "案件" | "流程" | "待办" | "期限" | "系统";

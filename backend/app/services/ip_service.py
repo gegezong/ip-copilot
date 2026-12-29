@@ -2428,15 +2428,11 @@ def dashboard(session: Session) -> dict:
         .order_by(Deadline.due_on.asc())
         .limit(5)
     ).all()
-    asset_info = {
-        asset_id: (name, case_no, owner)
-        for asset_id, name, case_no, owner in session.execute(
-            select(IpAsset.id, IpAsset.name, IpAsset.case_no, IpAsset.owner)
-        ).all()
-    }
     asset_name = {
-        asset_id: (values[0], values[1])
-        for asset_id, values in asset_info.items()
+        asset_id: (name, case_no)
+        for asset_id, name, case_no in session.execute(
+            select(IpAsset.id, IpAsset.name, IpAsset.case_no)
+        ).all()
     }
     upcoming_payload = []
     for item in upcoming:
@@ -2524,89 +2520,6 @@ def dashboard(session: Session) -> dict:
     activity_payload = [_activity_item(item, activity_asset) for item in activities]
     activity_total = session.scalar(select(func.count()).select_from(Activity)) or 0
 
-    # 工作队列：把真正需要人处理的期限和待办汇总成一条有优先级的清单。
-    # 期限提醒已经会镜像生成待办，因此这里只纳入非期限来源的任务，避免同一事项在概览中出现两次。
-    queue: list[dict] = []
-    queue_deadlines = session.scalars(
-        select(Deadline)
-        .where(
-            Deadline.status != "已完成",
-            Deadline.due_on <= today + timedelta(days=14),
-        )
-        .order_by(Deadline.due_on.asc(), Deadline.id.asc())
-        .limit(24)
-    ).all()
-    for item in queue_deadlines:
-        name, case_no = asset_name.get(item.asset_id, ("", ""))
-        days, due_label = _due_meta(item.due_on)
-        queue.append(
-            {
-                "id": item.id,
-                "asset_id": item.asset_id,
-                "asset_name": name,
-                "case_no": case_no,
-                "title": item.title,
-                "source": "fee" if item.kind in FEE_DEADLINE_KINDS else "deadline",
-                "source_label": "缴费" if item.kind in FEE_DEADLINE_KINDS else "流程",
-                "action_label": "确认缴费" if item.kind in FEE_DEADLINE_KINDS else "办理期限",
-                "assignee": (asset_info.get(item.asset_id) or ("", "", ""))[2],
-                "due_on": item.due_on,
-                "days_left": days,
-                "due_label": due_label,
-                "priority": "urgent" if days is not None and days < 0 else (
-                    "high" if days is not None and days <= 3 else "normal"
-                ),
-            }
-        )
-
-    queue_tasks = session.scalars(
-        select(Task)
-        .where(
-            Task.status != "已完成",
-            Task.source_type != "deadline",
-            or_(Task.due_on.is_(None), Task.due_on <= today + timedelta(days=14)),
-        )
-        .order_by(
-            (Task.priority == "高").desc(),
-            Task.due_on.is_(None),
-            Task.due_on.asc(),
-            Task.id.asc(),
-        )
-        .limit(24)
-    ).all()
-    for item in queue_tasks:
-        name, case_no = asset_name.get(item.asset_id or 0, ("", ""))
-        days, due_label = _due_meta(item.due_on) if item.due_on else (None, "未设置期限")
-        queue.append(
-            {
-                "id": item.id,
-                "asset_id": item.asset_id,
-                "asset_name": name,
-                "case_no": case_no,
-                "title": item.title,
-                "source": "todo",
-                "source_label": "待办",
-                "action_label": "处理待办",
-                "assignee": item.assignee,
-                "due_on": item.due_on,
-                "days_left": days,
-                "due_label": due_label,
-                "priority": "urgent" if days is not None and days < 0 else (
-                    "high" if item.priority == "高" or (days is not None and days <= 3) else "normal"
-                ),
-            }
-        )
-
-    priority_rank = {"urgent": 0, "high": 1, "normal": 2}
-    queue.sort(
-        key=lambda item: (
-            priority_rank.get(item["priority"], 2),
-            item["due_on"] is None,
-            item["due_on"] or date.max,
-            item["id"],
-        )
-    )
-
     return {
         "metrics": [
             {
@@ -2650,7 +2563,6 @@ def dashboard(session: Session) -> dict:
         "recent_activities": activity_payload,
         "activity_total": activity_total,
         "total_assets": total_assets,
-        "action_queue": queue[:8],
     }
 
 
