@@ -18,18 +18,21 @@
         </router-link>
       </div>
 
-      <nav class="nav">
-        <router-link
-          v-for="item in navItems"
-          :key="item.path"
-          :to="item.path"
-          class="nav-item"
-          :class="{ active: isActive(item.path) }"
-        >
-          <AppIcon :name="item.icon" :size="18" />
-          <span>{{ item.label }}</span>
-          <span v-if="item.badge" class="nav-badge">{{ item.badge }}</span>
-        </router-link>
+      <nav class="nav" aria-label="主导航">
+        <div v-for="section in navSections" :key="section.label" class="nav-section">
+          <span class="nav-section-label">{{ section.label }}</span>
+          <router-link
+            v-for="item in section.items"
+            :key="item.path"
+            :to="item.path"
+            class="nav-item"
+            :class="{ active: isActive(item.path) }"
+          >
+            <AppIcon :name="item.icon" :size="18" />
+            <span>{{ item.label }}</span>
+            <span v-if="item.badge" class="nav-badge">{{ item.badge }}</span>
+          </router-link>
+        </div>
       </nav>
 
       <div class="sidebar-foot">
@@ -356,6 +359,7 @@ const router = useRouter();
 const session = useSessionStore();
 const keyword = ref("");
 const weekDue = ref(0);
+const openTodoCount = ref(0);
 const userMenuOpen = ref(false);
 const dingtalkEnabled = ref(false);
 
@@ -591,23 +595,40 @@ watch(sidebarHidden, (value) => {
   localStorage.setItem(SIDEBAR_KEY, value ? "1" : "0");
 });
 
-const navItems = computed(() =>
-  [
-    { path: "/dashboard", label: "概览", icon: "overview", page: "dashboard" },
-    { path: "/assets", label: "专利案件", icon: "cases", page: "assets" },
+const navSections = computed(() => {
+  const sections = [
     {
-      path: "/deadlines",
-      label: "期限管理",
-      icon: "calendar",
-      page: "deadlines",
-      badge: weekDue.value,
+      label: "工作台",
+      items: [
+        { path: "/dashboard", label: "概览", icon: "overview", page: "dashboard" },
+        { path: "/todos", label: "待办中心", icon: "check", page: "todos", badge: openTodoCount.value },
+        { path: "/activities", label: "操作留痕", icon: "list", page: "activities" },
+      ],
     },
-    { path: "/fees", label: "费用管理", icon: "wallet", page: "fees" },
-    { path: "/assistant", label: "AI 小助手", icon: "sparkle", page: "assistant" },
-    { path: "/team", label: "人员管理", icon: "team", page: "team" },
-    { path: "/settings", label: "系统设置", icon: "settings", page: "settings" },
-  ].filter((item) => session.canPage(item.page)),
-);
+    {
+      label: "案件管理",
+      items: [
+        { path: "/assets", label: "案件台账", icon: "cases", page: "assets" },
+        { path: "/deadlines", label: "期限提醒", icon: "calendar", page: "deadlines", badge: weekDue.value },
+        { path: "/fees", label: "费用台账", icon: "wallet", page: "fees" },
+      ],
+    },
+    {
+      label: "协作与设置",
+      items: [
+        { path: "/assistant", label: "AI 小助手", icon: "sparkle", page: "assistant" },
+        { path: "/team", label: "人员管理", icon: "team", page: "team" },
+        { path: "/settings", label: "系统设置", icon: "settings", page: "settings" },
+      ],
+    },
+  ];
+  return sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => session.canPage(item.page)),
+    }))
+    .filter((section) => section.items.length);
+});
 
 function isActive(path: string) {
   if (path === "/dashboard") return route.path === "/dashboard";
@@ -658,8 +679,11 @@ onMounted(async () => {
     const data = await api.overview();
     weekDue.value =
       data.metrics.find((item) => item.key === "week_due")?.value ?? 0;
+    openTodoCount.value =
+      data.metrics.find((item) => item.key === "open_todos")?.value ?? 0;
   } catch {
     weekDue.value = 0;
+    openTodoCount.value = 0;
   }
 });
 </script>
@@ -770,7 +794,22 @@ onMounted(async () => {
 .nav {
   display: flex;
   flex-direction: column;
+  gap: 18px;
+}
+
+.nav-section {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
+}
+
+.nav-section-label {
+  padding: 0 12px 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .nav-item {

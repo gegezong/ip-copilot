@@ -5,7 +5,7 @@
         <div>
           <h1 class="page-title">期限管理</h1>
           <p class="page-subtitle">
-            所有期限由用户手动登记；保存后自动在「待办复核」同步一条提醒，办结期限时提醒同步关闭。
+            流程节点和缴费期限分账管理；每条期限都会留下办理记录，并同步到待办中心提醒负责人。
           </p>
         </div>
         <div class="view-switch" role="tablist" aria-label="视图切换">
@@ -49,6 +49,14 @@
           </span>
           <span class="category-count">{{ categoryCounts[item.value] }}</span>
         </button>
+      </div>
+    </section>
+
+    <section class="deadline-metric-strip" aria-label="期限摘要">
+      <div v-for="item in data?.metrics ?? []" :key="item.label" class="deadline-metric">
+        <span class="deadline-metric-label">{{ item.label }}</span>
+        <strong>{{ item.value }}</strong>
+        <small>{{ item.hint }}</small>
       </div>
     </section>
 
@@ -439,6 +447,7 @@ const router = useRouter();
 const session = useSessionStore();
 const data = ref<{
   items: DeadlineItem[];
+  metrics?: { label: string; value: number; hint: string }[];
   category_counts?: { workflow: number; fee: number };
 } | null>(null);
 const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -1889,6 +1898,34 @@ onBeforeUnmount(() => {
 
 .empty-add {
   height: 30px;
+}
+</style>
+
+<style scoped>
+.deadline-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 18px;
+}
+
+.deadline-metric {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.deadline-metric-label { color: var(--muted-strong); font-size: var(--fs-xs); }
+.deadline-metric strong { color: var(--ink); font-size: 22px; line-height: 1; }
+.deadline-metric small { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+
+@media (max-width: 820px) {
+  .deadline-metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>
 
